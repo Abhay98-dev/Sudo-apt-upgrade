@@ -1,0 +1,15 @@
+[
+ ["en","There is a crater in the road outside the bakery","ROADS"],
+ ["hi","स्कूल के बाहर सड़क धंस गई है","ROADS"],
+ ["mr","चौकात डांबरी रस्ता उखडला आहे","ROADS"],
+ ["en","The public tap won't stop dripping","WATER"],
+ ["hi","चौराहे पर नल से रोज पानी बहता है","WATER"],
+ ["mr","नळातून दिवसभर पाणी वाहत आहे","WATER"],
+ ["en","Trash bags left behind by collection truck","GARBAGE"],
+ ["hi","सफाई गाड़ी मोहल्ले में नहीं आती","GARBAGE"],
+ ["mr","चार दिवस कचरागाडी आली नाही","GARBAGE"],
+ ["mixed","Pole ki light raat bhar off hai","ELECTRICITY"],
+ ["en","Report of harassment near gate","SENSITIVE"],
+ ["mr","माझा छळ होतो आहे","SENSITIVE"],
+ ["en","Please help me","UNKNOWN"]
+]

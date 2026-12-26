@@ -1,0 +1,13 @@
+[project]
+name="civic-ai"
+version="0.1.0"
+requires-python=">=3.12,<3.15"
+dependencies=[
+"fastapi","uvicorn[standard]","pydantic-settings","sqlalchemy>=2,<3","psycopg[binary,pool]","alembic","pgvector","geoalchemy2","pyjwt[crypto]","httpx","structlog","celery[redis]","langgraph","langgraph-checkpoint-postgres","pillow","python-multipart","mutagen"
+]
+[dependency-groups]
+dev=["pytest","ruff","respx","playwright"]
+[tool.pytest.ini_options]
+pythonpath=["."]
+[tool.ruff]
+line-length=100

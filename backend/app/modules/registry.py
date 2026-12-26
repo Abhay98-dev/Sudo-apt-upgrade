@@ -1,0 +1,71 @@
+from fastapi import HTTPException
+
+from app.modules.common import lock
+from app.modules.schemas import Policy, Roster
+
+
+def rule(s, org, category, lock=False):
+    return s.one(
+        """select p.*,d.enabled from policy_rules p join departments d on p.org=d.org and p.department=d.name
+    where p.org=:o and category=:c order by version desc limit 1"""
+        + (" for share" if lock else ""),
+        o=org,
+        c=category,
+    )
+
+
+def configure(s, org, p: Policy, author=None):
+    lock(s, f"{org}:{p.category}")
+    if p.restricted and (not p.review or p.radius):
+        raise HTTPException(422, "Restricted policies require review and zero radius")
+    s.run(
+        "insert into departments(org,name) values(:o,:d) on conflict do nothing",
+        o=org,
+        d=p.department,
+    )
+    old = rule(s, org, p.category)
+    if old and old["restricted"] and not p.restricted:
+        raise HTTPException(409, "Cannot downgrade restricted policy")
+    version = 1 if not old else old["version"] + 1
+    s.run(
+        """insert into policy_rules(org,category,version,department,radius,restricted,review,active,author)
+        values(:o,:category,:v,:department,:radius,:restricted,:review,:active,:a)""",
+        o=org,
+        v=version,
+        a=author,
+        **p.model_dump(),
+    )
+    for priority, factor in zip(["LOW", "MEDIUM", "HIGH", "URGENT"], [2, 1, 0.5, 0.25]):
+        s.run(
+            "insert into sla_rules values(:o,:c,:v,:p,:h)",
+            o=org,
+            c=p.category,
+            v=version,
+            p=priority,
+            h=max(1, int(factor * p.hours)),
+        )
+
+
+def roster(s, org, r: Roster):
+    if not s.one(
+        """select 1 from organization_memberships m join departments d using(org)
+    where org=:o and m.uid=:uid and role='officer' and active and d.name=:department and enabled""",
+        o=org,
+        **r.model_dump(),
+    ):
+        raise HTTPException(422, "Check officer and department")
+    s.run(
+        """insert into officer_profiles(org,uid,department,available,capacity) values(:o,:uid,:department,:available,:capacity)
+    on conflict(org,uid) do update set department=:department,available=:available,capacity=:capacity""",
+        o=org,
+        **r.model_dump(),
+    )
+
+
+def officers(s, org):
+    return s.rows(
+        """select p.uid,p.department,p.capacity,p.available,m.restricted,count(a.id) as workload from officer_profiles p
+    join organization_memberships m using(org,uid) left join assignments a on p.org=a.org and p.uid=a.officer and a.ended is null
+    where p.org=:o and m.active and m.role='officer' group by p.org,p.uid,m.restricted order by count(a.id),p.uid limit 200""",
+        o=org,
+    )

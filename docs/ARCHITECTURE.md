@@ -1,0 +1,9 @@
+# Process and data boundaries
+
+The React portal obtains an access token from Supabase Auth. FastAPI validates it, retrieves the scoped membership and dispatches to domain services. The configured tenant is server-owned. The API uses synchronous SQLAlchemy sessions and bounded thread dispatch. Each engine allows four pooled connections and two overflow connections per process. The API limits concurrent request handling to 16. Each running graph also holds a separate checkpoint connection.
+
+Registration locks a scoped idempotency key and commits the grievance, timeline, audit, key and outbox in one transaction. A publisher scans due rows using SKIP LOCKED. Redis delivers IDs to Celery. Workers claim an expiring lease in PostgreSQL. The publisher also reconciles expired work. The assignment or review transaction records its processed action. Notification delivery uses a recipient/event unique constraint. A single Beat schedules deadline scans each minute.
+
+The manual route and graph share assignment, eligibility, incident, transition and history services. Review decisions are distinct from assignment. Administrative policy changes create versions. The executor checks the latest version and officer capacity under locks. Only the assigned officer can certify resolution.
+
+The database and private evidence bucket require backup. Redis can be repopulated from pending events. User-facing state polling is every ten seconds. The web client clears private query data when the authenticated identity changes.

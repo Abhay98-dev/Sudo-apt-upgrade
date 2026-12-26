@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export TEST_PASSWORD="${TEST_PASSWORD:-local-fixture}"
+docker compose -f docker-compose.dev.yml --profile test up -d --build --wait
+export DATABASE_URL="postgresql://civic_test:${TEST_PASSWORD}@127.0.0.1:55439/civic_test" MIGRATION_DATABASE_URL=""
+export REDIS_URL=redis://127.0.0.1:6379/14 CIVIC_TEST=1 LIVE_BROKER=1 LIVE_AI=0 SMTP_HOST="" AI_ENABLED=false
+(cd frontend && npm ci && npm run lint && npm run build)
+cd backend
+uv sync --frozen
+source .venv/bin/activate
+ruff check app tests ../tests
+ruff format --check app tests ../tests
+alembic upgrade head
+pytest -q
+ALLOWED_ORIGINS='["http://127.0.0.1:15173"]' PYTHONPATH=.:tests pytest -q ../tests/e2e
