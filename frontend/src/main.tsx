@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, useEffect, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
+  useLocation,
   NavLink,
   Routes,
   Route,
@@ -179,6 +180,7 @@ function Login() {
   );
 }
 function Portal() {
+  const location = useLocation();
   const user = useData<Actor>("me"),
     inbox = useData<Notice[]>("notifications", !!user.data);
   const { t } = useTranslation();
@@ -230,7 +232,10 @@ function Portal() {
               {t("Administration")}
             </NavLink>
           )}
-          <NavLink to="/notifications">
+          <NavLink
+            to="/notifications"
+            state={{ fromPortal: location.pathname !== "/notifications" }}
+          >
             <Bell />
             {t("Notifications")} {unread > 0 && <b>{unread}</b>}
           </NavLink>

@@ -28,7 +28,8 @@ def test_fallback(monkeypatch, failure):
         request = httpx.Request("POST", url)
         if "googleapis" in url:
             if failure == "timeout":
-                raise httpx.TimeoutException("timeout")
+                assert kwargs["timeout"].read == settings.gemini_read_timeout
+                raise httpx.ReadTimeout("timeout")
             return httpx.Response(
                 200 if failure == "invalid" else failure, request=request, json={}
             )
@@ -50,6 +51,8 @@ def test_fallback(monkeypatch, failure):
     usage = []
     assert providers.analyze("pothole", ["ROADS"], usage).category == "ROADS"
     assert usage[-1]["provider"] == "fallback"
+    if failure == "timeout":
+        assert [u["provider"] for u in usage] == ["gemini", "fallback"]
     providers.cooldown.clear()
 
 

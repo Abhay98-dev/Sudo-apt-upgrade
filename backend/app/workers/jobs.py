@@ -6,8 +6,9 @@ from celery import Celery
 from kombu.exceptions import OperationalError
 
 from app.ai.graph import process
+from app.ai.telemetry import span
 from app.core.database import db, settings
-from app.modules.common import emit
+from app.modules.common import audit, emit
 from app.modules.sla import scan
 
 log = structlog.get_logger()
@@ -22,7 +23,11 @@ app.conf.update(
     broker_transport_options={"visibility_timeout": 180, "max_retries": 1},
     broker_connection_retry_on_startup=True,
     beat_schedule={
-        "deadlines": {"task": "civic.scan", "schedule": 60, "options": {"queue": "maintenance"}}
+        "deadlines": {
+            "task": "civic.scan",
+            "schedule": settings.scan_seconds,
+            "options": {"queue": "maintenance"},
+        }
     },
 )
 app.task(name="civic.scan")(scan)
@@ -48,10 +53,18 @@ def publish():
 
 
 def notify(s, e):
+    from app.modules.templates import simulate
+
     p = e["payload"]
+    row = s.one(
+        "select language,intake->>'language' detected from grievances where org=:o and id=:i for share",
+        o=e["org"],
+        i=e["gid"],
+    )
+    language = row["detected"] if row["language"] == "auto" else row["language"]
     recipients = s.rows(
-        """insert into notifications(org,uid,event,gid,message)
-    select m.org,m.uid,:id,:g,:message from organization_memberships m join grievances g on m.org=g.org and g.id=:g
+        """insert into notifications(org,uid,event,gid,message,simulated)
+    select m.org,m.uid,:id,:g,:message,case when not g.restricted and not g.identity_hidden then cast(:preview as jsonb) end from organization_memberships m join grievances g on m.org=g.org and g.id=:g
     where m.org=:o and active and (m.uid=:recipient or m.role=:role)
     and (g.citizen=m.uid or ((not g.restricted or m.restricted) and (m.role='reviewer' or g.officer=m.uid)))
     on conflict do nothing returning uid""",
@@ -59,6 +72,7 @@ def notify(s, e):
         id=e["id"],
         g=e["gid"],
         message=p["message"],
+        preview=json.dumps(simulate(p["message"], language)),
         recipient=p.get("recipient"),
         role=p.get("role"),
     )
@@ -80,7 +94,7 @@ def claim(s, eid):
         s.run("update outbox_events set done=true,lease=null where id=:id", id=eid)
         s.run("update ai_runs set state='SUCCEEDED' where event=:id and state='RUNNING'", id=eid)
         return
-    if event["kind"] in ("analyze", "resume", "speech"):
+    if event["kind"] in ("analyze", "resume", "speech", "learn"):
         s.run("""update ai_runs set state='EXPIRED' where event=:id and state='RUNNING'""", id=eid)
         s.run(
             "insert into ai_runs(event,attempt,state) values(:id,:n,'RUNNING')",
@@ -106,12 +120,33 @@ def finish(s, e, usage, error=None):
         id=e["id"],
         lease=e["lease"],
         done=done,
-        delay=5 * 2 ** min(e["attempts"], 5),
+        delay=65 if e["kind"] == "learn" else 5 * 2 ** min(e["attempts"], 5),
     ):
         return
+    if error and e["kind"] in ("analyze", "resume"):
+        audit(
+            s,
+            e["org"],
+            e["gid"],
+            "workflow.failure",
+            outcome="manual" if terminal else "retry",
+            reason=error,
+            attempt=e["attempts"],
+            review=e["payload"].get("review"),
+        )
+    if e["kind"] == "department":
+        audit(
+            s,
+            e["org"],
+            e["gid"],
+            "department_delivery",
+            trace=e["payload"]["delivery"]["trace"],
+            outcome=error or "received",
+            attempt=e["attempts"],
+        )
     if not error:
         s.run("insert into processed_actions values(:id) on conflict do nothing", id=e["id"])
-    if e["kind"] in ("analyze", "resume", "speech"):
+    if e["kind"] in ("analyze", "resume", "speech", "learn"):
         state = ("FAILED" if terminal else "RETRYING") if error else "SUCCEEDED"
         s.run(
             "update ai_runs set state=:st,error=:err,usage=cast(:usage as jsonb) where event=:id and attempt=:n",
@@ -121,6 +156,24 @@ def finish(s, e, usage, error=None):
             err=error,
             usage=json.dumps(usage),
         )
+        if (
+            error
+            and terminal
+            and e["kind"] == "learn"
+            and s.one(
+                "UPDATE learned_cases SET state='failed',updated=now() WHERE event=:e AND state='queued' RETURNING gid",
+                e=e["id"],
+            )
+        ):
+            audit(
+                s,
+                e["org"],
+                e["gid"],
+                "learning.failed",
+                agent="memory",
+                reason=error,
+                outcome="failed",
+            )
         if error and e["kind"] in ("analyze", "resume"):
             updated = s.one(
                 """update grievances set processing_status=:p,status=case when :terminal and status='UNDER_REVIEW' then 'TRIAGE' else status end
@@ -142,7 +195,13 @@ def deliver(eid):
         if not event:
             return
         if event["kind"] == "notify":
-            notify(s, event)
+            trace_id = s.one(
+                "select trace_id from grievances where org=:o and id=:i",
+                o=event["org"],
+                i=event["gid"],
+            )["trace_id"]
+            with span(trace_id, "notifications"):
+                notify(s, event)
             finish(s, event, [])
             return
     log.info(
@@ -157,14 +216,24 @@ def deliver(eid):
     try:
         if event["attempts"] > 3:
             raise TimeoutError()
-        if event["kind"] == "email":
+        if event["kind"] == "department":
+            from app.modules.dispatch import dispatch
+
+            dispatch(event)
+        elif event["kind"] == "email":
             from app.modules.mail import mail
 
             mail(event)
+        elif event["kind"] == "learn":
+            from app.ai.learning import learn
+
+            learn(event, usage)
         elif event["kind"] == "speech":
             from app.modules.media import transcribe
 
-            transcribe(event, usage)
+            with span(event["id"], "speech") as fields:
+                transcribe(event, usage)
+                fields.update(attempt=event["attempts"])
         else:
             process(event, usage)
     except Exception as exc:  # noqa: BLE001 - final failure boundary records a safe error code
@@ -172,6 +241,15 @@ def deliver(eid):
         log.warning("processing failed", event_id=str(eid), gid=str(event["gid"]), error=error)
     with db.begin() as s:
         finish(s, event, usage, error)
+    log.info(
+        "attempt finished",
+        event_id=str(eid),
+        kind=event["kind"],
+        error=error,
+        provider_attempts=[
+            {key: item.get(key) for key in ("provider", "status", "error", "ms")} for item in usage
+        ],
+    )
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 export TEST_PASSWORD="${TEST_PASSWORD:-local-fixture}"
 docker compose -f docker-compose.dev.yml --profile test up -d --build --wait
 export DATABASE_URL="postgresql://civic_test:${TEST_PASSWORD}@127.0.0.1:55439/civic_test" MIGRATION_DATABASE_URL=""
+export GEMINI_API_KEY="" SPEECH_API_KEY="" LANGFUSE_ENABLED=false AUTO_LINK=false AUTO_ROUTE=false AUTO_RESOLUTION=false MOCK_TOKEN="" FALLBACK_ENABLED=false
 export REDIS_URL=redis://127.0.0.1:6379/14 CIVIC_TEST=1 LIVE_BROKER=1 LIVE_AI=0 SMTP_HOST="" AI_ENABLED=false
 (cd frontend && npm ci && npm run lint && npm run build)
 cd backend

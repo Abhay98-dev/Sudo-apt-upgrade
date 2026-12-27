@@ -5,7 +5,7 @@ from app.modules.common import audit, emit
 def estimate(s, org, category, priority, load):
     row = s.one(
         """select count(*) n,percentile_cont(.25) within group(order by hours) low,
-        percentile_cont(.75) within group(order by hours) high,bool_or(source='SYNTHETIC') synthetic from historical_cases where org=:o and category=:c""",
+        percentile_cont(.75) within group(order by hours) high,bool_or(source='SYNTHETIC') synthetic from historical_cases where org=:o and category=:c and (not exists(select 1 from catalogs where org=:o and active) or exists(select 1 from precedents p join catalogs c using(org,revision) where p.org=:o and c.active and p.case_id=historical_cases.id))""",
         o=org,
         c=category,
     )
@@ -28,7 +28,15 @@ def estimate(s, org, category, priority, load):
 
 
 def scan():
+    from app.ai.monitor import monitor
+    from app.modules.dispatch import schedule
+
     with db.begin() as s:
+        pending = s.rows(
+            """select g.*,r.hours sla_hours,extract(epoch from due-now())/3600 remaining,1-extract(epoch from due-now())/(r.hours*3600) elapsed from grievances g join sla_rules r on r.org=g.org and r.category=g.category and r.priority=g.priority and r.version=g.policy_version where g.due>now() and (scanned is null or scanned<now()-interval '5 minutes' or not exists(select 1 from escalations e where e.org=g.org and e.gid=g.id and e.due=g.due and e.level=0)) and status in ('ASSIGNED','IN_PROGRESS') order by scanned nulls first,due limit 50 for update of g skip locked"""
+        )
+        for g in pending:
+            monitor(s, g)
         rows = s.rows(
             """select *,case when due<now()-interval '1 day' then 2 else 1 end target from grievances where resolved is null and due<=now() and status in ('ASSIGNED','IN_PROGRESS') and level<case when due<now()-interval '1 day' then 2 else 1 end order by due limit 100 for update skip locked"""
         )
@@ -43,6 +51,7 @@ def scan():
                     d=g["due"],
                 ):
                     audit(s, o, i, "overdue", level=level)
+                    schedule(s, g, "GRIEVANCE_ESCALATED", level)
                     emit(s, o, i, "notify", message="OVERDUE", recipient=g["officer"])
                     emit(s, o, i, "notify", message="OVERDUE", recipient=g["citizen"])
                     emit(s, o, i, "notify", message="ESCALATED", role="reviewer")

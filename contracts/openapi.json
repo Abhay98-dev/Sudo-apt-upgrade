@@ -74,6 +74,26 @@
         "title": "Action",
         "type": "object"
       },
+      "Confirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "confirmed"
+        ],
+        "title": "Confirmation",
+        "type": "object"
+      },
       "Decision": {
         "additionalProperties": false,
         "properties": {
@@ -114,6 +134,42 @@
           "comment"
         ],
         "title": "Decision",
+        "type": "object"
+      },
+      "Delivery": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "WORK_ORDER_CREATED",
+              "GRIEVANCE_ESCALATED",
+              "GRIEVANCE_RESOLVED",
+              "GRIEVANCE_REOPENED"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "trace": {
+            "format": "uuid",
+            "title": "Trace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trace",
+          "channel",
+          "kind",
+          "department"
+        ],
+        "title": "Delivery",
         "type": "object"
       },
       "Detail": {
@@ -191,6 +247,18 @@
               }
             ],
             "title": "Estimate"
+          },
+          "extracted": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted"
           },
           "history": {
             "items": {
@@ -306,6 +374,18 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "work": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work"
           }
         },
         "required": [
@@ -412,7 +492,7 @@
             "type": "boolean"
           },
           "category": {
-            "pattern": "^[A-Z_]{2,60}$",
+            "pattern": "^[A-Za-z0-9_-]{2,60}$",
             "title": "Category",
             "type": "string"
           },
@@ -506,6 +586,18 @@
               }
             ],
             "title": "Estimate"
+          },
+          "extracted": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted"
           },
           "id": {
             "format": "uuid",
@@ -693,7 +785,8 @@
               "LOW",
               "MEDIUM",
               "HIGH",
-              "URGENT"
+              "URGENT",
+              "CRITICAL"
             ],
             "title": "Priority",
             "type": "string"
@@ -856,6 +949,77 @@
           "restricted"
         ],
         "title": "Summary",
+        "type": "object"
+      },
+      "Turn": {
+        "additionalProperties": false,
+        "properties": {
+          "affected": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affected"
+          },
+          "allow_ai": {
+            "default": false,
+            "title": "Allow Ai",
+            "type": "boolean"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "draft_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
+          "report": {
+            "$ref": "#/components/schemas/Submit"
+          },
+          "taluka": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taluka"
+          },
+          "version": {
+            "default": 0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "title": "Turn",
         "type": "object"
       },
       "Upload": {
@@ -1069,6 +1233,48 @@
         "summary": "Analytics"
       }
     },
+    "/api/v1/catalog": {
+      "get": {
+        "operationId": "catalog_api_v1_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Catalog"
+      }
+    },
+    "/api/v1/deliveries": {
+      "get": {
+        "operationId": "deliveries_api_v1_deliveries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deliveries"
+      }
+    },
     "/api/v1/departments": {
       "get": {
         "operationId": "registry_data_api_v1_departments_get",
@@ -1088,6 +1294,100 @@
           }
         ],
         "summary": "Registry Data"
+      }
+    },
+    "/api/v1/drafts": {
+      "post": {
+        "operationId": "draft_api_v1_drafts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Turn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft"
+      }
+    },
+    "/api/v1/drafts/{i}/confirm": {
+      "post": {
+        "operationId": "confirm_api_v1_drafts__i__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "i",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "I",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm"
       }
     },
     "/api/v1/grievances": {
@@ -2025,6 +2325,63 @@
           }
         },
         "summary": "Ready"
+      }
+    },
+    "/mock-api/work-orders": {
+      "post": {
+        "operationId": "receive_mock_api_work_orders_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Delivery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive"
       }
     }
   }

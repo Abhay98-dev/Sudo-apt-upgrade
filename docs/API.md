@@ -27,3 +27,10 @@ curl -f http://localhost:8000/api/v1/grievances \
 ```
 
 The receipt contains id, tracking_id, status, processing_status and version. The actor-scoped queue works for all four roles. The action names and fields are in the Action schema. Assignment requires a route with category, officer, priority and policy_version. A shared incident may be selected by its UUID. Resolution requires a note. Review decisions require a reason in comment. Modification supplies an entire replacement route.
+
+## Official catalog additions
+Authenticated GET /api/v1/catalog returns service codes, labels, protection indicators and talukas. Citizens POST /api/v1/drafts with report, category, taluka, affected and optional allow_ai. For edits send draft_id and version. POST /api/v1/drafts/{id}/confirm requires the current version and confirmed=true. Only the owner can confirm. Replaying confirmation returns the same grievance. The legacy direct submission route rejects new requests when the master is active.
+
+GET /api/v1/deliveries returns up to 50 scoped routine departmental events for administrators and reviewers. POST /mock-api/work-orders requires the configured internal bearer token, an outbox event UUID as Idempotency-Key and the matching delivery payload. The versioned OpenAPI snapshot documents request schemas.
+
+The administrator-only analytics overview includes catalog counts, job and department summaries, provider_activity for routine worker attempts during the previous 24 hours, and a nullable judge_trace. Provider counts are historical observations. A missing row is not a successful health check. Routine notification responses may include simulated email_subject, email_body and whatsapp_body. Older records can have only a template code. Protected notifications omit channel previews.

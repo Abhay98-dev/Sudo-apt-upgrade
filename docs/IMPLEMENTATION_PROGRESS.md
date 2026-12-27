@@ -1,3 +1,5 @@
+> The [post-implementation audit](POST_IMPLEMENTATION_AUDIT.md) and [current matrix](PS_COMPLIANCE_MATRIX.md) supersede earlier results below.
+
 # CivicAI local milestone ledger
 
 Work in the local workspace only. No checklist merge gate is claimed. TESTED means the listed local behavior ran successfully. IMPLEMENTED records code present without full acceptance. IN_PROGRESS includes partial and unverified requirements. BLOCKED needs an external decision or credential. NOT_STARTED covers deferred items.
@@ -191,3 +193,25 @@ Test names refer to the contributing suites. The [execution record](TESTING.md) 
 | Optional | EXT-08 | A | NOT_STARTED | docs/KNOWN_ISSUES.md | pending |
 | Optional | EXT-09 | F | NOT_STARTED | docs/KNOWN_ISSUES.md | pending |
 | Optional | EXT-10 | ALL | NOT_STARTED | docs/KNOWN_ISSUES.md | pending |
+
+## Audit milestone · 26 December 2026
+
+| Area | Status | Evidence |
+|---|---|---|
+| Local regression | VERIFIED | 63 backend passes, one external skip and one Chrome scenario covering all roles. |
+| Schema and grants | VERIFIED | Migrations 004 and 005 applied locally. Temporary application role completed assignment and lacked privileged answer and role-column writes. |
+| Policy and privacy | PARTIAL | Stale edits and answers, role revocation and impact floor tested. Unknown dialects and mixed sensitive content remain risks. |
+| Retrieval and provider budget | PARTIAL | Semantic fixture index, cached vector, local history matching and Redis limits exercised. No hosted measurements. |
+| Workflow and dispatch | VERIFIED | Concurrent duplicate reports, shared lifecycle, one delivery per business event, disputed resolutions and review resumption. |
+| Monitoring | PARTIAL | Remaining work and overrun arithmetic, recurrence count and workload tested. No statistical calibration. |
+| Remote evaluation | BLOCKED_EXTERNAL | No approved hosted trace URL, production registry or verified hosted integrations. |
+
+The full scope and outstanding work are in [the matrix](PS_COMPLIANCE_MATRIX.md) and [audit report](POST_IMPLEMENTATION_AUDIT.md).
+
+### Handoff completion
+
+The independent audit report and deployment runbook now accompany the original implementation report. Later targeted checks verified configuration preflight, migration head, restricted trace-link settings, localized notification previews and receipt replay. The original full regression and both final load measurements were preserved. The updated [test record](TESTING.md) distinguishes the overlapping reruns. Hosting, live quality measurements and publication of an approved trace are still pending.
+
+## 27 December 2026 · Continuous historical retrieval
+
+Added migration 006, closure-version feedback, eligibility checks and withdrawal in the citizen lifecycle, a leased Celery learning job, model-specific vector reuse and bounded recommendations from the active catalog. Learned evidence remains separate from the imported corpus. The development migration preserved all 30 category and 422 history vectors. No backfill or model retraining was performed. See [the workflow](AI_WORKFLOW.md#learning-from-citizen-confirmed-resolutions).

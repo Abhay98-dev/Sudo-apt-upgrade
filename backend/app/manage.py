@@ -16,6 +16,9 @@ if __name__ == "__main__":
     parser.add_argument("--disable", action="store_true")
     args = parser.parse_args()
     with db.begin() as s:
+        from app.modules.common import lock
+
+        lock(s, f"roles:{settings.org_id}")
         if not s.one(
             "update organization_memberships set role=:r,restricted=:v,active=:a where org=:o and uid=:u returning uid",
             o=settings.org_id,

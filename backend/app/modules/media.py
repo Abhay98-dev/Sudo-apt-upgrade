@@ -114,7 +114,8 @@ def download(s: DB, user: User, aid: UUID):
     row = s.one("select * from attachments where org=:o and id=:i and verified", o=user.org, i=aid)
     check(row, "Unavailable", 404)
     if row["gid"]:
-        get(s, user, row["gid"])
+        case = get(s, user, row["gid"])
+        check(user.role == "citizen" or not case["identity_hidden"], "Unavailable", 404)
     else:
         check(row["owner_id"] == user.uid, "Unavailable", 404)
     s.rollback()

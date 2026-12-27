@@ -1,0 +1,63 @@
+"""Fixed notification copy. Never interpolate user-supplied data into simulated channels."""
+
+TEXT = {
+    "SUBMITTED": ("Report registered.", "शिकायत दर्ज हुई।", "तक्रार नोंदली."),
+    "TRIAGE": ("Routing is being checked.", "विभाग की जाँच जारी है।", "विभागाची तपासणी सुरू आहे."),
+    "ASSIGNED": (
+        "An officer has been assigned.",
+        "अधिकारी नियुक्त किया गया।",
+        "अधिकारी नियुक्त केला आहे.",
+    ),
+    "IN_PROGRESS": ("Work has started.", "काम शुरू हुआ।", "काम सुरू झाले."),
+    "UNDER_REVIEW": (
+        "The report needs human review.",
+        "शिकायत की समीक्षा होगी।",
+        "तक्रारीचे पुनरावलोकन होईल.",
+    ),
+    "AWAITING_CLARIFICATION": (
+        "Please sign in to answer a question.",
+        "कृपया लॉग इन करके उत्तर दें।",
+        "कृपया लॉग इन करून उत्तर द्या.",
+    ),
+    "SLA_WARNING": (
+        "The service deadline is at risk.",
+        "समय सीमा चूकने की आशंका है।",
+        "मुदत चुकण्याची शक्यता आहे.",
+    ),
+    "OVERDUE": ("The service deadline has passed.", "समय सीमा बीत गई है।", "मुदत संपली आहे."),
+    "RESOLVED": (
+        "Review the proposed resolution and confirm or dispute it.",
+        "समाधान की पुष्टि करें या आपत्ति दर्ज करें।",
+        "उपायाची पुष्टी करा किंवा आक्षेप नोंदवा.",
+    ),
+    "CLOSED": ("The report is closed.", "शिकायत बंद हुई।", "तक्रार बंद झाली."),
+    "REOPENED": (
+        "The disputed report is open again.",
+        "आपत्ति के बाद शिकायत फिर खुली।",
+        "आक्षेपानंतर तक्रार पुन्हा उघडली.",
+    ),
+    "ESCALATED": (
+        "A supervisor must review the delay.",
+        "वरिष्ठ अधिकारी देरी की जाँच करें।",
+        "वरिष्ठ अधिकाऱ्यांनी विलंब तपासावा.",
+    ),
+}
+TEXT["RESOLUTION_PROPOSED"] = TEXT["RESOLVED"]
+TEXT["REVIEW"] = TEXT["UNDER_REVIEW"]
+TEXT["MANUAL_REQUIRED"] = TEXT["UNDER_REVIEW"]
+
+
+def simulate(code, language):
+    i = {"hi": 1, "mr": 2}.get(language, 0)
+    text = TEXT.get(
+        code,
+        ("Sign in for an update.", "नई जानकारी के लिए लॉग इन करें।", "नवीन माहितीसाठी लॉग इन करा."),
+    )[i]
+    return {
+        "email": "simulated",
+        "WhatsApp": "simulated",
+        "template": code,
+        "email_subject": ("CivicAI update", "CivicAI सूचना", "CivicAI सूचना")[i],
+        "email_body": text,
+        "whatsapp_body": "CivicAI · " + text,
+    }

@@ -14,6 +14,10 @@ trap cleanup EXIT
 pids+=("$!")
 cd backend
 source .venv/bin/activate
+# Keep the shared loopback credential in backend process memory only.
+MOCK_TOKEN="$(python -c 'import secrets; from app.core.config import settings; print(settings.mock_token or secrets.token_urlsafe(32))')"
+export MOCK_TOKEN
+[[ ${#MOCK_TOKEN} -ge 24 ]] || { echo "MOCK_TOKEN must have at least 24 characters"; exit 1; }
 uvicorn app.main:app --no-access-log &
 pids+=("$!")
 celery -A app.workers.jobs:app worker -Q ai,maintenance,notifications --concurrency=2 --loglevel=WARNING &

@@ -24,6 +24,8 @@ def seed(s, org, demo=False):
         "insert into organizations values(:o,'CivicAI · Demonstration municipality') on conflict do nothing",
         o=org,
     )
+    if s.one("select 1 from catalogs where org=:o and active", o=org):
+        return
     for c, (department, radius) in categories.items():
         if not s.one("select 1 from policy_rules where org=:o and category=:c", o=org, c=c):
             configure(

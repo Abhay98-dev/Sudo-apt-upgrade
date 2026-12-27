@@ -1,4 +1,5 @@
 from alembic import context
+
 from app.core.database import connect, settings
 
 with connect(settings.migration_database_url or settings.database_url).begin() as conn:

@@ -14,7 +14,11 @@ def rule(s, org, category, lock=False):
     )
 
 
-def configure(s, org, p: Policy, author=None):
+def configure(s, org, p: Policy, author=None, official=False):
+    if not official:
+        lock(s, f"master:{org}")
+    if not official and s.one("select 1 from catalogs where org=:o and active", o=org):
+        raise HTTPException(409, "Import a new Category Master revision")
     lock(s, f"{org}:{p.category}")
     if p.restricted and (not p.review or p.radius):
         raise HTTPException(422, "Restricted policies require review and zero radius")
@@ -35,7 +39,10 @@ def configure(s, org, p: Policy, author=None):
         a=author,
         **p.model_dump(),
     )
-    for priority, factor in zip(["LOW", "MEDIUM", "HIGH", "URGENT"], [2, 1, 0.5, 0.25]):
+    for priority, factor in zip(
+        ["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"],
+        [1] * 5 if official else [2, 1, 0.5, 0.25, 0.25],
+    ):
         s.run(
             "insert into sla_rules values(:o,:c,:v,:p,:h)",
             o=org,
@@ -44,6 +51,8 @@ def configure(s, org, p: Policy, author=None):
             p=priority,
             h=max(1, int(factor * p.hours)),
         )
+
+    return version
 
 
 def roster(s, org, r: Roster):

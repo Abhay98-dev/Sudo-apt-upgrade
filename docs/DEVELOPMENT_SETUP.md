@@ -1,3 +1,5 @@
+> The [six-agent report](ENGINEERING_REPORT.md) and [official setup](DEMO_GUIDE.md) supersede overlapping legacy instructions and earlier test results below. See [agent contracts and policy](MULTI_AGENT_ARCHITECTURE.md).
+
 # Local development
 
 Use a dedicated synthetic Supabase project. Keep a separate project for each trusted organization. This build auto-enrolls any authenticated subject in the single configured organization as a citizen.

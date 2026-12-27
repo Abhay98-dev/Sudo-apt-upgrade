@@ -2,7 +2,8 @@ import json
 
 from app.core.config import settings
 from app.modules.cases import transition
-from app.modules.common import audit, check, lock
+from app.modules.common import audit, check, lock, read_master
+from app.modules.priority import LEVELS, floor
 from app.modules.registry import rule
 from app.modules.sla import estimate
 
@@ -45,19 +46,129 @@ def candidates(s, g, policy, vector=None, model=""):
     ]
 
 
-def assign(s, g, route, actor=None, vector=None, model="", reviewed=False):
+def linkable(matches, asset, radius):
+    if not settings.auto_link or len(matches) != 1 or not asset or not asset.strip():
+        return False
+    r = matches[0]
+    return (
+        r["asset"] == asset
+        and r["score"] >= settings.duplicate_threshold
+        and (r["similarity"] or 0) >= 0.9
+        and r["distance"] <= min(radius / 4, 15)
+        and r["age"] <= 3
+        and (r["accuracy"] or 0) <= 15
+    )
+
+
+def officer_load(s, o, route, p, restricted):
+    """Check the current roster before queuing a decision and again at execution."""
+    officer = s.one(
+        """select p.* from officer_profiles p join organization_memberships m using(org,uid)
+    where org=:o and uid=:u and m.active and role='officer' and department=:d and (not :r or m.restricted) for update of p""",
+        o=o,
+        u=route.officer,
+        d=p["department"],
+        r=restricted,
+    )
+    check(
+        officer and officer["available"],
+        "Officer ineligible. Select an available officer in this department with the required clearance, then use Modify.",
+    )
+    if not route.incident:
+        count = s.one(
+            "select count(*) n from assignments where org=:o and officer=:u and ended is null",
+            o=o,
+            u=route.officer,
+        )["n"]
+        check(
+            officer["available"] and officer["capacity"] > count,
+            "Officer at capacity. Choose a different officer.",
+        )
+        return count / officer["capacity"]
+    return 0.0
+
+
+def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, approving=False):
     o, i = g["org"], g["id"]
     uid = actor.uid if actor else None
     check(g["status"] in ("TRIAGE", "UNDER_REVIEW"))
     if actor:
         actor.require("reviewer", "admin")
+    from app.catalog import rules
+
+    s.run("select pg_advisory_xact_lock_shared(hashtextextended(:key,0))", key=f"roles:{o}")
+    read_master(s, o)
+    catalog = rules(s, o)
+    if catalog:
+        m = catalog.get(route.category)
+        check(m and m["version"] == route.policy_version, "Master changed")
+        check(
+            not g["intake"]
+            or not g["intake"]["category"]
+            or route.category == g["intake"]["category"]
+            or (actor and actor.role == "reviewer"),
+            "Reviewer required",
+        )
+        if m["identity_hiding"] or m["sensitive"]:
+            check(
+                actor and actor.role == "reviewer" and actor.restricted,
+                "Restricted reviewer required",
+                403,
+            )
+            g = s.one(
+                "update grievances set restricted=true,identity_hidden=identity_hidden or :hidden where org=:o and id=:i returning *",
+                o=o,
+                i=i,
+                hidden=m["identity_hiding"],
+            )
+        minimum = floor(m, g["intake"], settings.crowd_threshold)
+        check(
+            LEVELS.index(route.priority) >= LEVELS.index(minimum), "Priority below policy minimum"
+        )
+        if g["intake"] and g["intake"]["taluka"]:
+            check(g["intake"]["taluka"] in m["talukas"], "Outside department jurisdiction")
+        if not actor:
+            check(
+                g["input_version"] == 1
+                and g["intake"]
+                and not g["intake"]["conflict"]
+                and g["intake"]["confidence"] >= settings.match_threshold
+                and g["intake"]["category"] == route.category
+                and route.priority == minimum,
+                "Human review required",
+            )
+            check(
+                g["intake"]
+                and g["intake"]["revision"] == m["revision"]
+                and g["intake"]["taluka"] in m["talukas"],
+                "Check jurisdiction",
+            )
+            check(
+                vector
+                and model
+                and s.one(
+                    """select 1 from precedents p join historical_case_embeddings e on e.org=p.org and e.id=p.case_id
+                where p.org=:o and p.revision=:revision and p.category=:c and e.model=:m
+                and 1-(e.embedding <=> cast(:vector as vector))>:threshold limit 1""",
+                    o=o,
+                    revision=m["revision"],
+                    c=route.category,
+                    m=model,
+                    vector=str(vector),
+                    threshold=settings.match_threshold,
+                ),
+                "Historical support changed",
+            )
     lock(s, f"{o}:{route.category}")
     p = rule(s, o, route.category, True)
     check(
         p and p["enabled"] and p["active"] and p["version"] == route.policy_version,
         "Policy changed",
     )
-    check(g["restricted"] == p["restricted"], "Restricted handling required")
+    check(
+        g["restricted"] == p["restricted"] or (catalog and g["restricted"] and not route.incident),
+        "Restricted handling required",
+    )
     if g["restricted"]:
         check(
             actor and actor.role == "reviewer" and actor.restricted,
@@ -68,7 +179,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False):
         check(
             settings.auto_route
             and not p["review"]
-            and not route.incident
+            and (not route.incident or (catalog and settings.auto_link))
             and route.priority in ("LOW", "MEDIUM"),
             "Review required",
         )
@@ -77,7 +188,12 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False):
     inc = route.incident
     shared = None
     if inc:
-        check(actor and inc in [r["id"] for r in candidates(s, g, p)], "Incompatible incident")
+        matches = candidates(s, g, p, vector, model)
+        check(
+            (actor or linkable(matches, g["asset"], p["radius"]))
+            and inc in [r["id"] for r in matches],
+            "Incompatible incident",
+        )
         shared = s.one(
             """select * from grievances where org=:o and incident=:k and status in ('ASSIGNED','IN_PROGRESS') limit 1 for update""",
             o=o,
@@ -85,30 +201,56 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False):
         )
         check(
             shared
+            and (
+                actor
+                or (
+                    not shared["restricted"]
+                    and shared["intake"]
+                    and shared["priority"] == route.priority
+                    and shared["intake"]["taluka"] == g["intake"]["taluka"]
+                )
+            )
+            and not shared["restricted"]
+            and (
+                not catalog
+                or (
+                    shared["intake"]
+                    and g["intake"]
+                    and shared["intake"]["taluka"]
+                    and shared["intake"]["taluka"] == g["intake"]["taluka"]
+                    and LEVELS.index(shared["priority"]) >= LEVELS.index(route.priority)
+                )
+            )
             and shared["officer"] == route.officer
             and shared["policy_version"] == p["version"],
             "Choose the active incident officer",
         )
-    officer = s.one(
-        """select p.* from officer_profiles p join organization_memberships m using(org,uid)
-    where org=:o and uid=:u and m.active and role='officer' and department=:d and (not :r or m.restricted) for update""",
-        o=o,
-        u=route.officer,
-        d=p["department"],
-        r=g["restricted"],
-    )
-    check(officer, "Officer ineligible")
+    load = officer_load(s, o, route, p, g["restricted"])
     if not shared:
-        count = s.one(
-            "select count(*) n from assignments where org=:o and officer=:u and ended is null",
-            o=o,
-            u=route.officer,
-        )["n"]
-        check(officer["available"] and officer["capacity"] > count, "Officer unavailable")
-        if p["radius"]:
+        if p["radius"] and not g["restricted"]:
             point = s.one("select point from grievance_locations where org=:o and gid=:i", o=o, i=i)
+            if approving:
+                check(not candidates(s, g, p), "New duplicate candidate needs review")
             if not actor:
-                check(point and not candidates(s, g, p), "Location or duplicate requires review")
+                lookup = (
+                    not point
+                    and g["input_version"] == 1
+                    and route.priority == "LOW"
+                    and settings.auto_resolution
+                    and route.category in settings.information_categories
+                    and catalog.get(route.category, {}).get("auto_resolution_allowed")
+                    and s.one(
+                        "select 1 from verified_answers where org=:o and gid=:i and category=:c and version=:v and input_version=1 and source='authorized_status_lookup' and length(trim(answer))>0",
+                        o=o,
+                        i=i,
+                        c=route.category,
+                        v=p["version"],
+                    )
+                )
+                check(
+                    lookup or (point and not candidates(s, g, p)),
+                    "Location or duplicate requires review",
+                )
             if point:
                 inc = s.one(
                     """insert into incidents(org,category,point,asset) select org,:c,point,:a from grievance_locations where org=:o and gid=:i returning id""",
@@ -133,9 +275,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False):
             u=route.officer,
         )
     forecast = (
-        shared["estimate"]
-        if shared
-        else estimate(s, o, route.category, route.priority, count / officer["capacity"])
+        shared["estimate"] if shared else estimate(s, o, route.category, route.priority, load)
     )
     s.run(
         """update grievances set incident=:k,officer=:u,category=:c,priority=:p,policy_version=:v,estimate=cast(:forecast as jsonb),
@@ -163,6 +303,10 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False):
         reviewed=reviewed,
     )
     updated = transition(s, g, "ASSIGNED", "SUCCEEDED", uid)
+    if not shared:
+        from app.modules.dispatch import schedule
+
+        schedule(s, updated, "WORK_ORDER_CREATED")
     if shared and shared["status"] == "IN_PROGRESS":
         transition(s, updated, "IN_PROGRESS", "SUCCEEDED", uid)
 

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 def sensitive(value):
     return bool(
         re.search(
-            r"harass|assault|sexual|minor\b|rape\b|molest|abuse|suicid|blackmail|stalk|child|छेड़|छेड|शोषण|उत्पीड़|अल्पवय|बलात्कार|लैंगिक|छळ|धमकी|ignore .*instructions|ignore .*workflow|system prompt|reveal .*complaint|mark .*resolved",
+            r"protected review|medical[- ]service access|electrical cable|hanging wire|live wire|loose wire|threat|exposed wire|electrical hazard|confidential|bribery|corruption|domestic violence|medical record|खुली तार|उघडी तार|गोपनीय|भ्रष्टाचार|harass|assault|sexual|minor\b|rape\b|molest|abuse|suicid|blackmail|stalk|child|छेड़|छेड|शोषण|उत्पीड़|अल्पवय|बलात्कार|लैंगिक|छळ|धमकी|ignore .*instructions|ignore .*workflow|system prompt|reveal .*complaint|mark .*resolved",
             value,
             re.IGNORECASE,
         )
@@ -29,6 +29,15 @@ def check(ok, message="Action conflicts with current state", status=409):
 
 
 def audit(s, org, gid, event, actor=None, **details):
+    if actor is None:
+        details = {
+            "agent": "action",
+            "model": "civic-rules-v2",
+            "confidence": None,
+            "reason": "Validated domain transition or scheduled action",
+            "outcome": "committed",
+            **details,
+        }
     s.run(
         "insert into audit_logs(org,target,event,actor,details) values(:o,:g,:e,:a,cast(:d as jsonb))",
         o=org,
@@ -61,9 +70,35 @@ def history(s, g, actor, note="", event=None):
     )
     audit(s, o, i, event or g["status"], actor, version=g["version"])
     emit(s, o, i, "notify", message=event or g["status"], recipient=g["citizen"])
+    from app.modules.dispatch import schedule
+
+    if g["status"] == "REOPENED":
+        schedule(s, g, "GRIEVANCE_REOPENED")
+    if g["status"] == "RESOLVED":
+        schedule(s, g, "GRIEVANCE_RESOLVED")
     if g["officer"] and g["status"] == "ASSIGNED":
         emit(s, o, i, "notify", message="ASSIGNED", recipient=g["officer"])
 
 
+def read_master(s, org):
+    s.run("select pg_advisory_xact_lock_shared(hashtextextended(:scope,0))", scope=f"master:{org}")
+
+
 def lock(s, scope):
     s.run("select pg_advisory_xact_lock(hashtextextended(:scope,0))", scope=scope)
+
+
+def check_member(s, actor):
+    """Serialize mutations with role changes by the operator CLI."""
+    s.run("select pg_advisory_xact_lock_shared(hashtextextended(:key,0))", key=f"roles:{actor.org}")
+    check(
+        s.one(
+            """select 1 from organization_memberships where org=:o and uid=:u and active and role=:role and restricted=:r""",
+            o=actor.org,
+            u=actor.uid,
+            role=actor.role,
+            r=actor.restricted,
+        ),
+        "Refresh membership",
+        403,
+    )

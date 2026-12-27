@@ -1,3 +1,5 @@
+> The [six-agent report](ENGINEERING_REPORT.md) and [official setup](DEMO_GUIDE.md) supersede overlapping legacy instructions and earlier test results below. See [agent contracts and policy](MULTI_AGENT_ARCHITECTURE.md).
+
 # Process and data boundaries
 
 The React portal obtains an access token from Supabase Auth. FastAPI validates it, retrieves the scoped membership and dispatches to domain services. The configured tenant is server-owned. The API uses synchronous SQLAlchemy sessions and bounded thread dispatch. Each engine allows four pooled connections and two overflow connections per process. The API limits concurrent request handling to 16. Each running graph also holds a separate checkpoint connection.

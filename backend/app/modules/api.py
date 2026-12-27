@@ -11,8 +11,17 @@ router = APIRouter(prefix="/api/v1")
 
 
 @router.get("/me")
-def profile(user: User):
-    return user
+def profile(s: DB, user: User):
+    if user.role != "officer":
+        return user
+    roster = s.one(
+        """select department,available,capacity,
+        (select count(*) from assignments where org=:o and officer=:u and ended is null) workload
+        from officer_profiles where org=:o and uid=:u""",
+        o=user.org,
+        u=user.uid,
+    )
+    return {**user.model_dump(), "roster": roster}
 
 
 @router.post(
@@ -94,7 +103,10 @@ def incident(s: DB, user: User, iid: UUID):
 @router.get("/departments")
 def registry_data(s: DB, user: User):
     user.require("admin", "reviewer")
-    return {
+    from app.catalog import rules
+
+    master = rules(s, user.org)
+    result = {
         "policies": s.rows(
             """select distinct on(category) p.*,hours from policy_rules p join sla_rules using(org,category,version) where org=:o and priority='MEDIUM' order by category,version desc limit 200""",
             o=user.org,
@@ -103,6 +115,18 @@ def registry_data(s: DB, user: User):
             r for r in registry.officers(s, user.org) if not r["restricted"] or user.restricted
         ],
     }
+
+    if master:
+        result["policies"] = [
+            dict(
+                p,
+                title=master[p["category"]]["subcategory"],
+                default_priority=master[p["category"]]["default_priority"],
+            )
+            for p in result["policies"]
+            if p["category"] in master
+        ]
+    return result
 
 
 @router.post("/admin/policies")

@@ -12,9 +12,9 @@ router = APIRouter(prefix="/api/v1")
 @router.get("/notifications")
 def inbox(s: DB, user: User, offset: int = Query(0, ge=0)):
     return s.rows(
-        """select event,gid,message,seen,n.created,count(*) filter(where not seen) over() unread
+        """select event,gid,message,case when not g.restricted then simulated end simulated,seen,n.created,count(*) filter(where not seen) over() unread
      from notifications n join grievances g on n.org=g.org and n.gid=g.id
-     where n.org=:o and n.uid=:u and (g.citizen=:u or
+     where n.org=:o and n.uid=:u and ((:citizen and g.citizen=:u) or
        ((not g.restricted or :allowed) and (:reviewer or (:officer and g.officer=:u))))
      order by n.created desc limit 25 offset :n""",
         o=user.org,
@@ -22,6 +22,7 @@ def inbox(s: DB, user: User, offset: int = Query(0, ge=0)):
         n=offset,
         allowed=user.restricted,
         reviewer=user.role == "reviewer",
+        citizen=user.role == "citizen",
         officer=user.role == "officer",
     )
 
@@ -45,6 +46,10 @@ def read(s: DB, user: User, eid: UUID):
 @router.get("/analytics/overview")
 def analytics(s: DB, user: User, category: str = ""):
     user.require("admin")
+    from app.ai.providers import space
+    from app.core.config import settings
+    from app.preflight import public_trace
+
     counts = s.rows(
         """select status,count(*) total,count(*) filter(where due<now() and resolved is null) overdue,
       round(avg(extract(epoch from resolved-created)/3600),1) hours from grievances where org=:o and not restricted and (:c='' or category=:c) group by status""",
@@ -62,6 +67,60 @@ def analytics(s: DB, user: User, category: str = ""):
     )
     return {
         "counts": counts,
+        "judge_trace": public_trace(settings),
+        "provider_activity": s.rows(
+            """select u.item->>'provider' provider,count(*) attempts,
+          count(*) filter(where u.item ? 'error') failures,
+          count(*) filter(where u.item->>'error' like '%Timeout%') timeouts
+          from ai_runs a join outbox_events e on e.id=a.event join grievances g on g.org=e.org and g.id=e.gid
+          cross join lateral jsonb_array_elements(a.usage) u(item)
+          where e.org=:o and not g.restricted and not g.identity_hidden and a.created>=now()-interval '24 hours'
+          and u.item->>'provider' in ('gemini','embedding','fallback') group by 1 order by 1""",
+            o=user.org,
+        ),
+        "learning": s.one(
+            """select count(*) filter(where state='ready' and model=:m) indexed,
+          count(*) filter(where state='queued') pending,count(*) filter(where state='failed') failed
+          from learned_cases join catalogs using(org,revision) where org=:o and active""",
+            o=user.org,
+            m=space(),
+        ),
+        "catalog": s.one(
+            """select left(c.revision,12) revision,c.created,
+            (select count(*) from master where org=c.org and revision=c.revision) categories,
+            (select count(*) from directory where org=c.org and revision=c.revision) departments,
+            (select count(*) from precedents where org=c.org and revision=c.revision) records
+            from catalogs c where c.org=:o and c.active""",
+            o=user.org,
+        ),
+        "processing": s.rows(
+            """select a.state,count(*) attempts from ai_runs a
+            join outbox_events e on e.id=a.event join grievances g on e.org=g.org and e.gid=g.id
+            where e.org=:o and not g.restricted and a.created>=now()-interval '24 hours' group by a.state""",
+            o=user.org,
+        ),
+        "departments": s.rows(
+            """with staff as (
+        select department,sum(capacity) filter(where available) capacity from officer_profiles
+        join organization_memberships using(org,uid) where org=:o and active and role='officer' and not restricted group by department)
+        select p.department, count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as reports,
+        count(distinct coalesce(g.incident,g.id)) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as jobs,
+        count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS') and g.due<now()) as overdue,
+        count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS') and g.estimate->>'risk'='high') as high_risk,
+        max((g.estimate->>'overrun_high')::float) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as max_overrun,
+        round(100*avg((g.resolved>g.due)::int) filter(where g.resolved is not null and g.due is not null),1) as breach_percent,
+        coalesce(max(staff.capacity),0) as capacity
+        from grievances g join policy_rules p on g.org=p.org and g.category=p.category and g.policy_version=p.version
+        left join staff on staff.department=p.department where g.org=:o and not g.restricted and (:c='' or g.category=:c)
+        group by p.department order by overdue desc,jobs desc limit 100""",
+            o=user.org,
+            c=category,
+        ),
+        "recurring": s.rows(
+            """select category,count(*) total from incidents where org=:o and created>=now()-interval '30 days' and (:c='' or category=:c) group by category,round(st_x(point::geometry)::numeric,2),round(st_y(point::geometry)::numeric,2) having count(*)>=3 order by count(*) desc limit 20""",
+            o=user.org,
+            c=category,
+        ),
         "points": points,
         "backlog": backlog,
         "officers": [r for r in officers(s, user.org) if not r["restricted"]],

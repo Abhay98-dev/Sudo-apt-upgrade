@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useLocation, useParams, Link } from "react-router-dom";
-import { ArrowRight, Plus } from "lucide-react";
+import {
+  useNavigate,
+  useLocation,
+  useParams,
+  useSearchParams,
+  Link,
+} from "react-router-dom";
+import { ArrowLeft, ArrowRight, Plus, RefreshCw, Inbox } from "lucide-react";
 import { Button } from "../components/ui/button";
 import {
   api,
@@ -18,6 +24,25 @@ import {
   type Match,
   type Review,
 } from "../services/api";
+function Back({ fallback = "/" }: { fallback?: string }) {
+  const { t } = useTranslation(),
+    navigate = useNavigate(),
+    location = useLocation();
+  return (
+    <button
+      type="button"
+      className="back-link"
+      onClick={() =>
+        location.state?.fromPortal && window.history.state?.idx > 0
+          ? navigate(-1)
+          : navigate(fallback, { replace: true })
+      }
+    >
+      <ArrowLeft size={18} aria-hidden />
+      {t("Back")}
+    </button>
+  );
+}
 function Pager({
   offset,
   set,
@@ -48,13 +73,23 @@ export function Queue({ me }: { me: Actor }) {
     [status, set] = useState(""),
     [offset, page] = useState(0);
   const citizen = me.role === "citizen";
-  const { data, error } = useData<Case[]>(
+  const { data, error, isFetching, refetch } = useData<Case[]>(
     "grievances/me?status=" + status + "&offset=" + offset,
   );
   return (
     <>
       <div className="row">
         <h2>{t(citizen ? "My reports" : "Work queue")}</h2>
+        {!citizen && (
+          <Button
+            variant="outline"
+            disabled={isFetching}
+            onClick={() => refetch()}
+          >
+            <RefreshCw size={16} />
+            Refresh
+          </Button>
+        )}
         {citizen && (
           <Button asChild>
             <Link to="/new">
@@ -64,6 +99,48 @@ export function Queue({ me }: { me: Actor }) {
           </Button>
         )}
       </div>
+      {me.role === "officer" && (
+        <div className="panel">
+          {me.roster ? (
+            <>
+              <div className="row">
+                <h3>{me.roster.department}</h3>
+                <span
+                  className={
+                    "badge" +
+                    (!me.roster.available ||
+                    me.roster.workload >= me.roster.capacity
+                      ? " warn"
+                      : "")
+                  }
+                >
+                  {!me.roster.available
+                    ? "Unavailable"
+                    : me.roster.workload >= me.roster.capacity
+                      ? "At capacity"
+                      : "Available"}
+                </span>
+              </div>
+              <p className="muted">
+                {me.roster.workload} of {me.roster.capacity} active assignments
+                ·{" "}
+                {me.restricted ? "Cleared for restricted work" : "Routine work"}
+              </p>
+              <progress
+                value={me.roster.workload}
+                max={me.roster.capacity}
+                aria-label="Workload"
+              />
+            </>
+          ) : (
+            <p className="hint warn">
+              No department assigned. Ask your administrator to add your officer
+              ID to the roster.
+            </p>
+          )}
+          <small>Your officer ID · {me.uid}</small>
+        </div>
+      )}
       <select
         className="filter"
         aria-label="Status"
@@ -95,11 +172,17 @@ export function Queue({ me }: { me: Actor }) {
           t("Loading…")
         ) : data.length ? (
           data.map((g) => (
-            <Link className="panel row" key={g.id} to={"/case/" + g.id}>
+            <Link
+              className="panel row"
+              key={g.id}
+              state={{ fromPortal: true }}
+              to={"/case/" + g.id}
+            >
               <div>
                 <strong>{g.tracking_id}</strong>
                 <p>
-                  {g.category} · {date(g.created)}
+                  {g.category || t(label(g.processing_status))} ·{" "}
+                  {date(g.created)}
                 </p>
               </div>
               <span className="badge">{t(label(g.status))}</span>
@@ -107,7 +190,35 @@ export function Queue({ me }: { me: Actor }) {
             </Link>
           ))
         ) : (
-          <div className="panel">{t("No reports yet")}</div>
+          <div className="panel empty-state">
+            <Inbox size={32} />
+            <h3>
+              {status
+                ? "No matches for this status"
+                : me.role === "officer"
+                  ? "No assignments yet"
+                  : t("No reports yet")}
+            </h3>
+            {me.role === "officer" && !status && (
+              <>
+                <p>
+                  Only cases assigned to your officer account appear here.
+                  Reports awaiting review stay in the reviewer queue.
+                </p>
+              </>
+            )}
+            {status && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  set("");
+                  page(0);
+                }}
+              >
+                Clear filter
+              </Button>
+            )}
+          </div>
         ))}
       <Pager count={data?.length || 0} offset={offset} set={page} />
     </>
@@ -116,11 +227,18 @@ export function Queue({ me }: { me: Actor }) {
 export function InboxPage() {
   const navigate = useNavigate(),
     { t } = useTranslation(),
-    [offset, page] = useState(0);
+    [params, setParams] = useSearchParams(),
+    location = useLocation(),
+    offset = Number(params.get("offset")) || 0;
+  const page = (n: number) =>
+    setParams({ offset: String(n) }, { replace: true, state: location.state });
+  const [readError, showReadError] = useState("");
   const { data, error } = useData<Notice[]>("notifications?offset=" + offset);
   return (
     <>
+      <Back />
       <h2>{t("Notifications")}</h2>
+      {readError && <p role="alert">{readError}</p>}
       <Preferences />
       {error?.message ||
         (!data
@@ -129,19 +247,43 @@ export function InboxPage() {
             ? t("No updates yet")
             : data.map((n) => (
                 <button
-                  className="panel row w-full"
+                  className={"panel notice w-full" + (n.seen ? "" : " unread")}
                   key={n.event}
                   onClick={async () => {
-                    await api("notifications/" + n.event + "/read", {});
-                    cache.invalidateQueries();
-                    navigate("/case/" + n.gid);
+                    try {
+                      await api("notifications/" + n.event + "/read", {});
+                      cache.invalidateQueries();
+                      navigate("/case/" + n.gid, {
+                        state: { fromPortal: true, inbox: true },
+                      });
+                    } catch (e) {
+                      showReadError(String(e));
+                    }
                   }}
                 >
                   <strong>
                     {!n.seen && "● "}
                     {t(label(n.message))}
                   </strong>
-                  {date(n.created)}
+                  {n.simulated && (
+                    <small>
+                      {n.simulated.email_body ? (
+                        <>
+                          Simulated email · {n.simulated.email_subject} ·{" "}
+                          {n.simulated.email_body}
+                          <br />
+                          Simulated WhatsApp · {n.simulated.whatsapp_body}
+                        </>
+                      ) : (
+                        <>
+                          Simulated email + WhatsApp ·{" "}
+                          {t(label(n.simulated.template))}
+                        </>
+                      )}
+                    </small>
+                  )}
+                  <time>{date(n.created)}</time>
+                  <ArrowRight size={17} aria-hidden />
                 </button>
               )))}
       <Pager offset={offset} set={page} count={data?.length || 0} />
@@ -164,6 +306,7 @@ export function Reviews() {
                 <Link
                   key={r.id}
                   className="panel row"
+                  state={{ fromPortal: true }}
                   to={"/case/" + r.gid + "?review=" + r.id}
                 >
                   <strong>{r.tracking_id}</strong>
@@ -180,12 +323,22 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   const staff = me.role === "admin" || me.role === "reviewer",
     st = g.status;
   const registry = useData<Registry>("departments", staff);
-  const [category, select] = useState(review?.proposal?.category || ""),
-    [priority, set] = useState(review?.proposal?.priority || "MEDIUM"),
+  const [category, select] = useState(
+      review?.proposal?.category || g.extracted?.category || "",
+    ),
+    [priority, set] = useState(
+      [
+        review?.proposal?.priority,
+        review?.evidence.priority,
+        g.extracted?.severity,
+      ].find(
+        (v) => v && ["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"].includes(v),
+      ) || "MEDIUM",
+    ),
     [officer, choose] = useState(review?.proposal?.officer || ""),
-    [incident, link] = useState("");
+    [incident, link] = useState(review?.proposal?.incident || "");
   const [note, write] = useState(""),
-    [score, rate] = useState(5),
+    [score, rate] = useState(0),
     [msg, show] = useState(""),
     [busy, wait] = useState(false),
     [proof, attach] = useState<File>();
@@ -199,6 +352,22 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
       encodeURIComponent(category),
     assigning && !!policy?.radius,
   );
+  const eligible =
+    registry.data?.officers.filter(
+      (o) =>
+        o.available &&
+        o.department === policy?.department &&
+        (!(g.restricted || policy?.restricted) || o.restricted) &&
+        (incident || o.workload < o.capacity),
+    ) || [];
+  const validOfficer = eligible.some((o) => o.uid === officer);
+  const changed =
+    review?.proposal &&
+    (category !== review.proposal.category ||
+      priority !== review.proposal.priority ||
+      officer !== review.proposal.officer ||
+      incident !== (review.proposal.incident || "") ||
+      policy?.version !== review.proposal.policy_version);
   const route = {
     category,
     priority,
@@ -207,6 +376,10 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     policy_version: policy?.version,
   };
   async function act(action: string) {
+    if (review && note.trim().length < 3) {
+      show("Enter a decision reason of at least 3 characters.");
+      return;
+    }
     wait(true);
     try {
       if (review)
@@ -226,14 +399,17 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
           evidence: action === "resolve" && proof ? await upload(proof) : null,
         });
       write("");
-      show("Saved");
-      cache.invalidateQueries();
+      show(review ? "Decision queued. Checking assignment…" : "Saved");
+      await cache.invalidateQueries();
     } catch (e) {
       show(String(e));
+      if (review) cache.invalidateQueries({ queryKey: ["departments"] });
     } finally {
       wait(false);
     }
   }
+  const chooseDuplicate =
+    !!review?.evidence.candidates?.length && !review.proposal?.incident;
   const actions = review
     ? ["approve", "modify", "reject", "clarify"]
     : assigning
@@ -263,6 +439,26 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
         <>
           <p>{review.evidence.summary}</p>
           <p>
+            {review.evidence.department} {review.evidence.decision}{" "}
+            {review.evidence.confidence != null
+              ? "Category match " +
+                Math.round(100 * review.evidence.confidence) +
+                "%"
+              : ""}
+          </p>
+          {review.evidence.policy && (
+            <p>
+              Policy v{review.evidence.policy} · SLA {policy?.hours} h
+            </p>
+          )}
+          <p>{review.evidence.recommendation}</p>
+          {chooseDuplicate && (
+            <p>
+              Check the incident list. Choose an active incident or keep this
+              report separate, then select Modify and explain why.
+            </p>
+          )}
+          <p>
             Proposed ·{" "}
             {review.proposal
               ? review.proposal.category +
@@ -274,7 +470,8 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
           </p>
           {review.evidence.history?.map((h) => (
             <small key={h.id}>
-              {h.outcome} · {h.similarity.toFixed(2)} · {h.id}
+              {h.outcome} · {h.hours} h · {h.department} · similarity{" "}
+              {h.similarity.toFixed(2)} · {h.id}
             </small>
           ))}
           {review.evidence.references?.map((p, i) => (
@@ -292,49 +489,73 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
       )}
       {assigning && (
         <>
+          <strong>Assignment</strong>
           <select
             aria-label="Category"
             value={category}
             onChange={(e) => {
               select(e.target.value);
+              const selected = registry.data?.policies.find(
+                (p) => p.category === e.target.value,
+              );
+              if (selected?.default_priority) set(selected.default_priority);
               choose("");
               link("");
             }}
           >
             <option value="">Choose category</option>
             {registry.data?.policies
-              .filter((p) => p.active && p.restricted === g.restricted)
+              .filter(
+                (p) =>
+                  p.active &&
+                  (p.restricted === g.restricted ||
+                    (p.title &&
+                      (g.restricted ||
+                        (me.role === "reviewer" && me.restricted)))),
+              )
               .map((p) => (
                 <option key={p.category} value={p.category}>
-                  {p.category} · {p.department} · v{p.version}
+                  {p.category} {p.title} · {p.department} · v{p.version}
                 </option>
               ))}
           </select>
           <select
             aria-label="Officer"
-            value={officer}
+            value={validOfficer ? officer : ""}
             onChange={(e) => choose(e.target.value)}
           >
             <option value="">Choose officer</option>
-            {registry.data?.officers
-              .filter(
-                (o) =>
-                  o.available &&
-                  o.department === policy?.department &&
-                  (!g.restricted || o.restricted),
-              )
-              .map((o) => (
-                <option key={o.uid} value={o.uid}>
-                  {o.uid} · {o.workload}/{o.capacity}
-                </option>
-              ))}
+            {eligible.map((o) => (
+              <option key={o.uid} value={o.uid}>
+                {o.uid} · {o.workload}/{o.capacity}
+              </option>
+            ))}
           </select>
+          {registry.error && <p role="alert">{registry.error.message}</p>}
+          {registry.data && category && !eligible.length ? (
+            <p className="hint warn">
+              No eligible officer for {policy?.department || "this service"}.
+              Ask an admin to check the roster, clearance and capacity.
+            </p>
+          ) : (
+            review && (
+              <p className="hint">
+                {!review.proposal
+                  ? "Choose a category, officer and priority, then use Modify to assign."
+                  : registry.data && !validOfficer
+                    ? "The proposed officer is no longer eligible. Select an officer above and use Modify."
+                    : changed
+                      ? "Use Modify to submit your edited assignment."
+                      : "Approve keeps the proposed assignment. Modify applies your changes."}
+              </p>
+            )
+          )}
           <select
             aria-label="Priority"
             value={priority}
             onChange={(e) => set(e.target.value)}
           >
-            {["LOW", "MEDIUM", "HIGH", "URGENT"].map((p) => (
+            {["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"].map((p) => (
               <option key={p}>{p}</option>
             ))}
           </select>
@@ -355,14 +576,32 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
         </>
       )}
       {actions.includes("feedback") && (
-        <label>
-          Rating
-          <select value={score} onChange={(e) => rate(+e.target.value)}>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
+        <>
+          <label>
+            {t("Rating")}
+            <select
+              aria-label={t("Rating")}
+              value={score}
+              onChange={(e) => rate(+e.target.value)}
+            >
+              <option value={0} disabled>
+                {t("Select a rating")}
+              </option>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <p className="hint">
+            {t(
+              "Use Feedback to save your rating separately from closing the case.",
+            )}{" "}
+            {!g.restricted &&
+              t(
+                "Closed cases rated 4 or 5 may help future reviewers. Only service labels and selected issue terms may be sent for embedding.",
+              )}
+          </p>
+        </>
       )}
       {actions.includes("resolve") && (
         <label>
@@ -376,6 +615,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
       )}
       <textarea
         disabled={busy}
+        maxLength={review ? 500 : 1000}
         placeholder={
           review
             ? "Decision reason (required)"
@@ -388,7 +628,14 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
         {actions.map((a, i) => (
           <Button
             key={a}
-            disabled={busy}
+            disabled={
+              busy ||
+              (a === "feedback" && !score) ||
+              (["approve", "modify", "assign"].includes(a) &&
+                (!validOfficer || !policy?.active)) ||
+              (a === "approve" &&
+                (!review?.proposal || chooseDuplicate || !!changed))
+            }
             variant={i ? "outline" : "default"}
             onClick={() => act(a)}
           >
@@ -409,12 +656,25 @@ export function CaseView({ me }: { me: Actor }) {
     "reviews?gid=" + id,
     me.role === "reviewer" && g?.status === "UNDER_REVIEW",
   );
-  const review = reviews.data?.find((r) => r.gid === id);
+  const review =
+    g?.status === "UNDER_REVIEW"
+      ? reviews.data?.find((r) => r.gid === id && r.case_version === g.version)
+      : undefined;
+  const back = (
+    <Back fallback={location.state?.inbox ? "/notifications" : "/"} />
+  );
   const [message, show] = useState("");
-  if (!g) return <p>{error?.message || t("Loading…")}</p>;
+  if (error || !g)
+    return (
+      <>
+        {back}
+        <p>{error?.message || t("Loading…")}</p>
+      </>
+    );
   const e = g.estimate;
   return (
     <>
+      {back}
       {location.state?.submitted && (
         <span className="badge">{t("Report registered")}</span>
       )}
@@ -429,6 +689,56 @@ export function CaseView({ me }: { me: Actor }) {
           {g.category} {g.priority}
         </h3>
         <p className="copy">{g.original_text}</p>
+        {g.extracted && (
+          <div>
+            <strong>Confirmed intake</strong>
+            <p>
+              {g.extracted.category || "Service unspecified"} ·{" "}
+              {g.extracted.taluka} {g.extracted.severity} {g.extracted.urgency}{" "}
+              {g.extracted.affected &&
+                " · People affected " + g.extracted.affected}
+            </p>
+            {g.extracted.identity_hidden && <p>Identity hidden</p>}
+            {g.extracted.conflict && <p>Check the service or jurisdiction.</p>}
+            {!!g.extracted.missing.length && (
+              <p>Missing {g.extracted.missing.join(", ")}</p>
+            )}
+          </div>
+        )}
+        {g.work && (
+          <p>
+            {g.work.rationale}{" "}
+            {g.work.delivery && " · Work order " + g.work.delivery}{" "}
+            {g.work.refs?.length
+              ? " · Historical references " + g.work.refs.join(", ")
+              : ""}
+          </p>
+        )}
+        {g.extracted?.sentiment && (
+          <p>Estimated sentiment · {g.extracted.sentiment}</p>
+        )}
+        {g.extracted?.method && (
+          <p>
+            Category source · {g.extracted.method}{" "}
+            {g.extracted.method === "local" &&
+              g.extracted.confidence != null &&
+              " · Label overlap " +
+                Math.round(g.extracted.confidence * 100) +
+                "%"}
+          </p>
+        )}
+        {e?.elapsed_hours != null && (
+          <p>
+            Last forecast · {e.elapsed_hours} h elapsed ·{" "}
+            {e.remaining_sla_hours} h to deadline · Remaining work at upper
+            quartile{" "}
+            {e.remaining_work_high != null
+              ? e.remaining_work_high + " h"
+              : "unknown"}{" "}
+            {e.overrun_high != null &&
+              " · Estimated overrun " + e.overrun_high + " h"}
+          </p>
+        )}
         {g.location && (
           <p>
             {g.location.address} · {g.location.latitude}, {g.location.longitude}
@@ -466,6 +776,14 @@ export function CaseView({ me }: { me: Actor }) {
           </p>
         )}
       </section>
+      {me.role === "reviewer" && g.status === "UNDER_REVIEW" && !review && (
+        <p className="hint" role="status">
+          {reviews.error?.message ||
+            (reviews.isLoading
+              ? "Loading review…"
+              : "Decision pending. This page refreshes automatically. Assignment is complete when the status changes to Assigned.")}
+        </p>
+      )}
       <Actions
         key={id + ":" + (review?.id || g.version)}
         g={g}
@@ -486,7 +804,9 @@ export function CaseView({ me }: { me: Actor }) {
           <summary>Audit history</summary>
           {g.audit.map((a, i) => (
             <p key={i}>
-              {a.event} · {date(a.created)}
+              {a.actor_type} · {a.event} · {date(a.created)}
+              <br /> {a.details?.reason} {a.details?.outcome}{" "}
+              {a.details?.trace && <small>Trace {a.details.trace}</small>}
             </p>
           ))}
         </details>

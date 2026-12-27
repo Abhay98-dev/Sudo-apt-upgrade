@@ -135,3 +135,30 @@ def test_policy_change_after_decision(portal, monkeypatch):
     run("resume")
     assert c.get(base + "/" + g["id"]).json()["status"] == "UNDER_REVIEW"
     assert c.get("/api/v1/reviews").json()[0]["reason"] == "Policy changed"
+
+
+def test_changed_officer_requires_modify(portal, monkeypatch):
+    from app.seed import demo_id
+
+    enable(monkeypatch)
+    g = send(portal()).json()
+    run("analyze")
+    c = portal("reviewer")
+    r = c.get("/api/v1/reviews").json()[0]
+    url = "/api/v1/reviews/" + r["id"] + "/decision"
+    with db.begin() as s:
+        s.run(
+            "update organization_memberships set role='reviewer' where uid=:u", u=demo_id("ROADS")
+        )
+        s.run(
+            "update officer_profiles set department='Public works' where uid=:u", u=demo_id("WATER")
+        )
+    payload = {"version": 1, "comment": "Verified route", "decision": "approve"}
+    rejected = c.post(url, json=payload)
+    assert rejected.status_code == 409 and "Officer ineligible" in rejected.text
+    assert c.get("/api/v1/reviews").json()[0]["id"] == r["id"]
+    assert c.post(
+        url, json=dict(payload, decision="modify", route=dict(route, officer=str(demo_id("WATER"))))
+    ).is_success
+    run("resume")
+    assert portal("WATER").get(base + "/me").json()[0]["id"] == g["id"]

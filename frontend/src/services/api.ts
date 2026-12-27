@@ -9,6 +9,12 @@ export const auth =
     ? createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_PUBLIC_KEY).auth
     : null;
 export type Actor = {
+  roster?: {
+    department: string;
+    available: boolean;
+    workload: number;
+    capacity: number;
+  } | null;
   role: "citizen" | "admin" | "officer" | "reviewer";
   uid: string;
   restricted: boolean;
@@ -26,6 +32,20 @@ export type Case = {
   due: string | null;
 };
 export type Detail = Case & {
+  work?: { rationale?: string; refs?: string[]; delivery?: string };
+  extracted?: {
+    method?: string;
+    sentiment?: string;
+    confidence?: number;
+    category?: string;
+    taluka?: string;
+    severity?: string;
+    urgency?: string;
+    affected?: number;
+    missing: string[];
+    identity_hidden: boolean;
+    conflict: boolean;
+  };
   original_text: string;
   version: number;
   officer?: string;
@@ -35,16 +55,27 @@ export type Detail = Case & {
   history: { status: string; created: string; note: string }[];
   estimate?: {
     samples: number;
+    elapsed_hours?: number;
+    remaining_sla_hours?: number;
+    remaining_work_high?: number;
+    overrun_high?: number;
     risk: string;
     synthetic: boolean;
     low: number;
     high: number;
     load: number;
   };
-  audit?: { event: string; created: string }[];
+  audit?: {
+    event: string;
+    created: string;
+    actor_type: string;
+    details: { reason?: string; outcome?: string; trace?: string };
+  }[];
 };
 export type Registry = {
   policies: {
+    title?: string;
+    default_priority?: string;
     category: string;
     department: string;
     version: number;
@@ -64,6 +95,14 @@ export type Registry = {
   }[];
 };
 export type Notice = {
+  simulated?: {
+    email_subject?: string;
+    email_body?: string;
+    whatsapp_body?: string;
+    email: string;
+    WhatsApp: string;
+    template: string;
+  };
   event: string;
   created: string;
   gid: string;
@@ -84,11 +123,30 @@ export type Review = {
   version: number;
   tracking_id: string;
   reason: string;
-  proposal?: { category: string; priority: string; officer: string };
+  case_version: number;
+  proposal?: {
+    policy_version: number;
+    incident?: string;
+    category: string;
+    priority: string;
+    officer: string;
+  };
   evidence: {
+    priority?: string;
+    policy?: number;
+    recommendation?: string;
+    department?: string;
+    confidence?: number;
+    decision?: string;
     summary?: string;
     candidates?: Match[];
-    history?: { id: string; outcome: string; similarity: number }[];
+    history?: {
+      id: string;
+      outcome: string;
+      similarity: number;
+      hours: number;
+      department?: string;
+    }[];
     references?: { content: string; version: number }[];
   };
 };
@@ -111,7 +169,7 @@ export async function api<T>(
         "Content-Type": file ? "application/octet-stream" : "application/json",
       },
       body: file ? body : body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(path === "drafts" ? 85000 : 25000),
     },
   );
   if (res.status === 401) {
@@ -127,7 +185,7 @@ export function useData<T>(path: string, enabled = true) {
     queryKey: [path],
     queryFn: () => api<T>(path),
     enabled,
-    refetchInterval: 10000,
+    refetchInterval: path === "catalog" ? 60000 : 10000,
   });
 }
 export async function upload(file: Blob, consent = false) {

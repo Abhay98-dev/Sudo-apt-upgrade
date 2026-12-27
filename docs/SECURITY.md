@@ -1,3 +1,5 @@
+> The [post-implementation audit](POST_IMPLEMENTATION_AUDIT.md) and [current matrix](PS_COMPLIANCE_MATRIX.md) supersede earlier results below.
+
 # Development security and retention
 
 Use only synthetic information. The API validates Supabase JWT signatures via the configured JWKS and checks subject, issued-at, expiry, audience and issuer. Roles come from active membership. Open signup enrolls citizens for the configured tenant. Disable open enrollment or isolate identity projects before any private pilot. Browser requests use explicit bearer credentials and restricted origins.
@@ -13,3 +15,22 @@ Supabase processes sign-in identities, application records and private attachmen
 ## Demonstration retention policy
 
 Use an isolated development project. Remove synthetic submissions, audio, identity accounts, checkpoints and exports within 30 days of the demonstration. An authorized operator must inventory database references and storage keys, verify any retention obligations, purge in dependency order, expire backups and verify access removal. Deletion is manual and requires operator approval. Retain only aggregate test evidence afterward. This is a proposed demo practice. Institutional retention, real-data consent, provider terms, backup schedules and independent security review remain open.
+
+## Audit changes · 26 December 2026
+
+- The app grants script limits membership inserts to organization and subject columns. Enrollment uses the database citizen default. Apply grants after migrations and checkpoint creation using a separate operator connection. The regression uses a transaction-local non-login role to verify assignment with the example privileges, denial of answer insertion and denial of role-column insertion. Production should further separate operator, API and worker permissions.
+- The operator CLI takes an exclusive role lock. Draft confirmation, review decisions and case mutations recheck active membership, role and clearance under shared locks. Direct privileged SQL outside that CLI can evade the coordination. Resume checks the stored review, thread, case version, active role, clearance and current officer eligibility. The executor checks event ID, organization, grievance, kind, exact payload, lease and expiry before mutating.
+- Protected flags on a draft remain sticky across edits. Unknown category confirmations with an active master take a conservative restricted path. Private reports bypass downstream external classification and embedding. The reviewed C030 scenario hid location and name. The SDK export test verified absence of a synthetic email. These checks do not prove complete redaction.
+- Mock HTTP accepts only matching outbox content and a private bearer credential. It checks restricted status before receipt. Delivery is fixed to loopback, ignores HTTP proxy settings and refuses redirects. The mock route now shares API request bounds. Never expose this path over a public reverse proxy.
+- Shared Redis limits model requests per minute and concurrent in-flight calls. If it is unavailable, hosted provider attempts fail closed. Submission and manual handling remain available. No contact address from the supplied CSVs was used.
+- Reopened cases detach from resolved incidents and increment the input revision. A previous answer cannot automatically resolve the dispute. Automatic physical resolution is unsupported. Protect the independent writer that provisions trusted answers and keep the category allowlist empty until approved.
+
+### Handoff controls
+
+The combined launcher generates an ephemeral mock token if the operator supplied none. It exports this after launching the frontend. Restarting the launcher rotates an ephemeral credential. Use a separate fixed backend-only secret when running processes separately. Notifications store only fixed template copy in the simulated email and WhatsApp fields and omit the external previews for protected cases. No real recipient is needed.
+
+Only administrators may fetch operational provider counts or the configured judge URL. The URL filter requires the configured Langfuse HTTPS authority and excludes credentials, query parameters, fragments, whitespace and backslashes. It cannot inspect the contents or sharing policy of the destination. Use a dedicated public synthetic trace and verify it signed out. A public URL must never point to a real individual's case.
+
+## Citizen-confirmed case memory
+
+Only catalog labels and fixed issue vocabulary are sent to the embedding service. Raw reports, officer text, files, feedback, identifiers and locations are excluded. The outcome contains only confirmation and fixed work topics. The reference displayed to staff is independent of the tracking ID. This approach sacrifices narrative detail and can miss uncommon descriptions. It relies on trusted catalog labels and heuristic sensitivity checks. The database retains a private link to the source grievance for withdrawal. Local examples are advisory and capped at two per search. Use LEARN_FROM_CLOSURES=false to stop new learning, restart the API and all workers, and review existing entries separately. This switch does not erase prior records.

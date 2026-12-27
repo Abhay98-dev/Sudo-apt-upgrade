@@ -1,6 +1,24 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 const words: Record<string, [string, string]> = {
+  "Check your report before registration": [
+    "दर्ज करने से पहले जाँचें",
+    "नोंदणीपूर्वी तपासा",
+  ],
+  "People affected": ["प्रभावित लोग", "बाधित नागरिक"],
+  Urgent: ["तुरंत", "तातडीचे"],
+  "Protected report": ["गोपनीय शिकायत", "गोपनीय तक्रार"],
+  "Routine reports may use masked text for external similarity search after confirmation.":
+    [
+      "पुष्टि के बाद सामान्य शिकायतों के छिपाए गए विवरण से बाहरी समानता खोज हो सकती है।",
+      "पुष्टीनंतर सामान्य तक्रारीतील ओळख लपवलेला मजकूर बाह्य साम्य शोधासाठी वापरला जाऊ शकतो.",
+    ],
+  Service: ["सेवा", "सेवा"],
+  Taluka: ["तालुका", "तालुका"],
+  "Confirm and register": ["पुष्टि करके दर्ज करें", "पुष्टी करून नोंदवा"],
+  "Review draft": ["मसौदा जाँचें", "मसुदा तपासा"],
+  "sla warning": ["समय सीमा से पहले चेतावनी", "मुदतीपूर्वी सूचना"],
+  "resolution proposed": ["समाधान प्रस्तावित", "उपाय सुचवला"],
   "Your voice,": ["आपकी आवाज़,", "तुमचा आवाज,"],
   "your city.": ["आपका शहर।", "तुमचे शहर."],
   "Report local issues and follow every step toward resolution.": [
@@ -43,10 +61,36 @@ const words: Record<string, [string, string]> = {
   "No updates yet": ["अभी कोई सूचना नहीं", "अद्याप सूचना नाही"],
   "Loading…": ["लोड हो रहा है…", "लोड होत आहे…"],
   "Confirm transcript": ["विवरण की पुष्टि करें", "मजकूर तपासला"],
-  "I agree to send this synthetic recording for transcription.": [
-    "मैं प्रतिलेखन के लिए यह कृत्रिम रिकॉर्डिंग भेजने को सहमत हूँ।",
-    "मी लिप्यंतरणासाठी हे कृत्रिम रेकॉर्डिंग पाठवण्यास सहमत आहे.",
+  Back: ["वापस", "मागे"],
+  "Remove recording": ["रिकॉर्डिंग हटाएँ", "रेकॉर्डिंग काढा"],
+  "Evidence and location": ["सबूत और स्थान", "पुरावे व ठिकाण"],
+  "Attach this recording to my report": [
+    "मेरी शिकायत में यह रिकॉर्डिंग जोड़ें",
+    "माझ्या तक्रारीला हे रेकॉर्डिंग जोडा",
   ],
+  "For sensitive issues. Only cleared staff can handle the case. External voice transcription is disabled.":
+    [
+      "संवेदनशील मामलों के लिए। केवल अधिकृत कर्मचारी इसे देख सकते हैं। आवाज़ को लिखने के लिए बाहर नहीं भेजा जाएगा।",
+      "संवेदनशील प्रकरणांसाठी. केवळ अधिकृत कर्मचारी हे प्रकरण हाताळू शकतात. आवाज बाहेरील सेवेला पाठवला जाणार नाही.",
+    ],
+  "Allow an external speech service to convert this demo recording to text.": [
+    "इस डेमो रिकॉर्डिंग को लिखित रूप में बदलने के लिए बाहरी सेवा को भेजने की अनुमति दें।",
+    "हे डेमो रेकॉर्डिंग मजकुरात बदलण्यासाठी बाहेरील सेवेला पाठवण्यास परवानगी द्या.",
+  ],
+  "Transcribe recording": [
+    "आवाज़ को लिखित रूप में बदलें",
+    "रेकॉर्डिंगचे मजकुरात रूपांतर करा",
+  ],
+  "Preview only. Audio uploads when you transcribe or submit for review.": [
+    "अभी सिर्फ़ पूर्वावलोकन। आवाज़ को लिखित रूप में बदलने या शिकायत भेजने पर अपलोड होगा।",
+    "सध्या फक्त पूर्वावलोकन. मजकुरात रूपांतर करताना किंवा तक्रार पाठवताना आवाज अपलोड होईल.",
+  ],
+  "Choose the incident location on the map or use your device. Check the pin before confirming.":
+    [
+      "नक्शे पर घटना का स्थान चुनें या अपना स्थान लें। पुष्टि से पहले पिन जाँचें।",
+      "नकाशावर घटनेचे ठिकाण निवडा किंवा तुमचे स्थान वापरा. पुष्टीपूर्वी पिन तपासा.",
+    ],
+  "Cancel location search": ["स्थान खोजना रोकें", "ठिकाण शोधणे थांबवा"],
   "Synthetic demo only. Do not enter personal information.": [
     "केवल डेमो। निजी जानकारी न दें।",
     "फक्त डेमो. वैयक्तिक माहिती देऊ नका.",
@@ -69,6 +113,17 @@ const words: Record<string, [string, string]> = {
   "waiting for input": ["उत्तर की प्रतीक्षा", "उत्तराची प्रतीक्षा"],
   Actions: ["कार्रवाई", "कृती"],
   reply: ["उत्तर दें", "उत्तर द्या"],
+  Rating: ["रेटिंग", "गुणांकन"],
+  "Select a rating": ["रेटिंग चुनें", "गुण निवडा"],
+  "Use Feedback to save your rating separately from closing the case.": [
+    "रेटिंग सहेजने के लिए प्रतिक्रिया दबाएँ। शिकायत बंद करना एक अलग कदम है।",
+    "गुण नोंदवण्यासाठी अभिप्राय निवडा. तक्रार बंद करणे ही वेगळी कृती आहे.",
+  ],
+  "Closed cases rated 4 or 5 may help future reviewers. Only service labels and selected issue terms may be sent for embedding.":
+    [
+      "4 या 5 अंक वाली बंद शिकायतें भविष्य की समीक्षा में मदद कर सकती हैं। खोज के लिए केवल सेवा का नाम और समस्या के चुने हुए शब्द भेजे जा सकते हैं।",
+      "4 किंवा 5 गुण मिळालेल्या बंद तक्रारी पुढील तपासणीसाठी वापरल्या जाऊ शकतात. शोधासाठी फक्त सेवेचे नाव आणि समस्येचे निवडक शब्द पाठवले जाऊ शकतात.",
+    ],
   feedback: ["प्रतिक्रिया", "अभिप्राय"],
   close: ["बंद करें", "बंद करा"],
   reopen: ["फिर से खोलें", "पुन्हा उघडा"],

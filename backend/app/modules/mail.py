@@ -12,7 +12,7 @@ def mail(event):
         user = s.one(
             """select email from users u join organization_memberships m on m.uid=u.id
         join grievances g on g.org=m.org and g.id=:g
-        where m.org=:o and u.id=:uid and email_opt_in and active and
+        where m.org=:o and u.id=:uid and email_opt_in and active and not g.restricted and not g.identity_hidden and
         (g.citizen=m.uid or ((not g.restricted or m.restricted) and (m.role='reviewer' or g.officer=m.uid)))""",
             o=event["org"],
             uid=event["payload"]["uid"],

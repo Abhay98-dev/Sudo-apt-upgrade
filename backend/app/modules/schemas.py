@@ -30,7 +30,7 @@ class Submit(Input):
 
 class Route(Input):
     category: str = Field(min_length=2, max_length=60)
-    priority: Literal["LOW", "MEDIUM", "HIGH", "URGENT"]
+    priority: Literal["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"]
     officer: UUID
     policy_version: int = Field(gt=0)
     incident: UUID | None = None
@@ -58,7 +58,7 @@ class Action(Input):
 
 class Policy(Input):
     department: str = Field(min_length=2, max_length=80)
-    category: str = Field(pattern="^[A-Z_]{2,60}$")
+    category: str = Field(pattern="^[A-Za-z0-9_-]{2,60}$")
     review: bool = True
     restricted: bool = False
     radius: int = Field(ge=0, le=2000)
@@ -94,6 +94,7 @@ class Summary(BaseModel):
 
 
 class Receipt(Summary):
+    extracted: dict | None = None
     original_text: str
     language: str
     asset: str | None
@@ -106,6 +107,7 @@ class Receipt(Summary):
 
 
 class Detail(Receipt):
+    work: dict | None = None
     location: dict | None
     attachments: list[dict]
     history: list[dict]

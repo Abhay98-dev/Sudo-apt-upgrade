@@ -1,0 +1,340 @@
+import re
+from functools import lru_cache
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter
+from langgraph.graph import END, START, StateGraph
+from pydantic import Field
+
+from app.ai import providers
+from app.ai.classification import examples_for, rank, suggest
+from app.ai.telemetry import span
+from app.catalog import rules
+from app.core.auth import DB, User
+from app.core.config import settings
+from app.modules import cases
+from app.modules.common import check, mask, read_master, sensitive
+from app.modules.schemas import Input, Submit
+
+router = APIRouter(prefix="/api/v1")
+
+
+class Turn(Input):
+    allow_ai: bool = False
+    report: Submit
+    category: str | None = None
+    taluka: str | None = Field(None, max_length=100)
+    draft_id: UUID | None = None
+    version: int = 0
+    affected: int | None = Field(None, gt=0, le=10000000)
+
+
+class Draft(Input):
+    language: str
+    category: str | None
+    taluka: str | None
+    confidence: float = Field(ge=0, le=1)
+    method: Literal["local", "semantic", "provider", "manual", "history"]
+    sensitive: bool
+    identity_hidden: bool
+    missing: list[str]
+    question: str
+    revision: str | None
+    affected: int | None
+    normalized: str
+    severity: str | None
+    urgency: str | None
+    sentiment: str | None
+    conflict: bool = False
+
+
+class Confirmation(Input):
+    version: int
+    confirmed: Literal[True]
+
+
+@lru_cache
+def detector():
+    from lingua import Language, LanguageDetectorBuilder
+
+    return (
+        LanguageDetectorBuilder.from_languages(Language.ENGLISH, Language.HINDI, Language.MARATHI)
+        .with_low_accuracy_mode()
+        .build()
+    )
+
+
+def language(text):
+    if re.search("[ऀ-ॿ]", text) and re.search("[a-zA-Z]", text):
+        return "mixed"
+    lang = detector().detect_language_of(text)
+    return lang.iso_code_639_1.name.lower() if lang else "unknown"
+
+
+def clean(text):
+    from presidio_analyzer import Pattern, PatternRecognizer
+
+    recognizer = PatternRecognizer(
+        supported_entity="INDIAN_ID",
+        patterns=[Pattern("ID", r"(?i)\b(?:[a-z]{5}\d{4}[a-z]|\d{4}[- ]?\d{4}[- ]?\d{4})\b", 0.9)],
+    )
+    for r in sorted(recognizer.analyze(text, entities=["INDIAN_ID"]), key=lambda x: -x.start):
+        text = text[: r.start] + "[private]" + text[r.end :]
+    return mask(" ".join(text.split()))
+
+
+def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> Draft:
+    from rapidfuzz.fuzz import token_set_ratio
+
+    report = turn.report
+    text = report.text.lower()
+    # Normalize common service descriptions locally, while keeping the user's words.
+    lookup = text
+    for pattern, phrase in [
+        (r"खड्डा|गड्ढा|pothole\b", "potholes damaged roads"),
+        (r"पाणी पुरवठा अनियमित|पानी नहीं आ रहा|पाणी येत नाही", "irregular water supply"),
+        (r"कचरा (नहीं उठाया|उचलला नाही)", "missed waste collection"),
+        (r"स्ट्रीट लाइट बंद|पथदिवा बंद", "streetlight not working"),
+    ]:
+        lookup = re.sub(pattern, phrase, lookup)
+    check(not turn.category or turn.category in master, "Unknown category", 422)
+    areas = {a for m in master.values() for a in m["talukas"]}
+    check(not turn.taluka or turn.taluka in areas, "Unknown taluka", 422)
+
+    def screen(_):
+        return {"language": language(text), "private": report.sensitive or sensitive(text)}
+
+    def match(label):
+        tokens = set(re.findall(r"[a-z0-9]+", label.lower()))
+        words = set(re.findall(r"[a-z0-9]+", lookup))
+        # A fragment of a multiword label is not a complete match.
+        coverage = len(tokens & words) / len(tokens) if tokens else 1
+        return min(coverage, token_set_ratio(lookup, label.lower()) / 100)
+
+    def classify(state):
+        scores = sorted(
+            [(match(m["subcategory"]), k) for k, m in master.items()],
+            reverse=True,
+        )
+        score, k = scores[0] if scores else (0, None)
+        strong = score >= 0.78 and (len(scores) == 1 or score - scores[1][0] > 0.08)
+        suspected = any(
+            (master[key]["identity_hiding"] or master[key]["sensitive"]) and confidence > 0.55
+            for confidence, key in scores
+        )
+        suggested = None
+        flagged = False
+        method = "local" if strong else "manual"
+        if org and master and not (state["private"] or suspected or turn.category or strong):
+            candidate = suggest(clean(report.text), examples_for(org, master[k]["revision"]))
+            if candidate in master:
+                suggested = candidate
+                method = "history"
+        allowed = (
+            not suggested
+            and settings.ai_enabled
+            and turn.allow_ai
+            and master
+            and not turn.category
+            and not strong
+            and not state["private"]
+            and not suspected
+        )
+        if allowed and org and cache is not None:
+            suggested = rank(
+                org, master[k]["revision"], clean(report.text)[:600], correlation, cache
+            )
+            if suggested:
+                method = "semantic"
+        if allowed and not suggested:
+            usage = []
+            with span(correlation or uuid4(), "draft.classification") as metadata:
+                try:
+                    answer = providers.analyze(
+                        clean(report.text),
+                        [f"{key}: {rule['subcategory']}" for key, rule in master.items()],
+                        usage,
+                    )
+                    flagged = bool(answer.sensitivity_flags or sensitive(answer.summary))
+                    candidate = answer.category.split(":")[0].strip()
+                    if candidate in master and not answer.uncertain:
+                        suggested = candidate
+                        method = "provider"
+                except providers.Unavailable:
+                    metadata["result"] = "manual"
+                if usage:
+                    metadata.update(
+                        provider=usage[-1].get("provider"),
+                        tokens=usage[-1].get("tokens"),
+                        attempt=len(usage),
+                    )
+        cat = turn.category or (k if strong else suggested)
+        conflict = bool(strong and turn.category and turn.category != k)
+        m = master.get(cat, {})
+        areas_found = [a for a in areas if re.search(r"\b" + re.escape(a.lower()) + r"\b", text)]
+        area = turn.taluka or (areas_found[0] if len(areas_found) == 1 else None)
+        hidden = bool(
+            state["private"]
+            or suspected
+            or flagged
+            or m.get("identity_hiding")
+            or (conflict and master[k]["identity_hiding"])
+        )
+        conflict = (
+            conflict
+            or len(areas_found) > 1
+            or bool(areas_found and turn.taluka and turn.taluka not in areas_found)
+        )
+        if area and m and area not in m["talukas"]:
+            conflict = True
+        private = flagged or state["private"] or bool(m.get("sensitive")) or hidden
+        missing = [key for key, value in [("category", cat), ("taluka", area)] if not value]
+        locale = report.language_hint if report.language_hint != "auto" else state["language"]
+        q = {
+            "mr": "कोणती सेवा आणि कोणता तालुका?",
+            "hi": "कौन सी सेवा और कौन सा तालुका?",
+            "en": "Which service and taluka are affected?",
+        }
+        if len(missing) == 1:
+            q = (
+                {
+                    "en": "Which service is affected?",
+                    "mr": "कोणती सेवा बाधित झाली?",
+                    "hi": "कौन सी सेवा प्रभावित है?",
+                }
+                if missing[0] == "category"
+                else {
+                    "en": "Which taluka is affected?",
+                    "hi": "कौन सा तालुका प्रभावित है?",
+                    "mr": "कोणता तालुका बाधित झाला?",
+                }
+            )
+        urgent = bool(
+            re.search(
+                r"urgent|danger|immediate|fire\b|injur|electrocution|fatal|legal|disciplinary|court order|तातडी|तुरंत|खतरा|धोका|जखमी|आग लगी",
+                text,
+            )
+        )
+        affected = turn.affected
+        if affected is None:
+            numbers = re.findall(
+                r"(?<![\d.,])([1-9]\d{0,6})\s*(?:people|residents|citizens|लोग|नागरिक|लोक)", text
+            )
+            if len(numbers) == 1:
+                affected = int(numbers[0])
+        return {
+            "draft": Draft(
+                language=state["language"],
+                category=cat,
+                taluka=area,
+                confidence=score if cat == k and strong else 0,
+                sensitive=private,
+                identity_hidden=hidden,
+                missing=missing,
+                question=q.get(locale, q["en"]) if missing else "",
+                revision=m.get("revision"),
+                affected=affected,
+                method=method,
+                normalized="" if private or hidden else clean(report.text),
+                severity=m.get("default_priority"),
+                urgency="urgent" if urgent else None,
+                sentiment="distressed" if re.search("frustrated|angry|परेशान|त्रस्त", text) else None,
+                conflict=conflict,
+            )
+        }
+
+    graph = StateGraph(dict)
+    graph.add_node("privacy_and_language", screen)
+    graph.add_node("classify_and_clarify", classify)
+    graph.add_edge(START, "privacy_and_language")
+    graph.add_edge("privacy_and_language", "classify_and_clarify")
+    graph.add_edge("classify_and_clarify", END)
+    return graph.compile().invoke({"start": True})["draft"]
+
+
+@router.get("/catalog")
+def catalog(s: DB, user: User):
+    return [
+        {
+            "code": k,
+            "name": m["subcategory"],
+            "talukas": m["talukas"],
+            "protected": m["sensitive"] or m["identity_hiding"],
+        }
+        for k, m in rules(s, user.org).items()
+    ]
+
+
+@router.post("/drafts")
+def draft(s: DB, user: User, turn: Turn):
+    user.require("citizen")
+    i = turn.draft_id or uuid4()
+    if turn.draft_id:
+        previous = s.one(
+            "select analysis from drafts where org=:o and owner_id=:u and id=:i and version=:v and gid is null",
+            o=user.org,
+            u=user.uid,
+            i=i,
+            v=turn.version,
+        )
+        check(previous, "Stale draft")
+        # A previous turn may already contain protected information.
+        if previous["analysis"]["identity_hidden"] or previous["analysis"]["sensitive"]:
+            turn.report.sensitive = True
+            turn.allow_ai = False
+    master = rules(s, user.org)
+    check(master, "No active catalog")
+    s.rollback()
+    with span(i, "intake") as trace:
+        cache = {}
+        result = intake(turn, master, i, user.org, cache)
+        if result.sensitive or result.identity_hidden or not result.category:
+            cache.clear()
+        trace.update(missing=len(result.missing), language=result.language)
+    args = {
+        "o": user.org,
+        "u": user.uid,
+        "i": i,
+        "b": turn.report.model_dump_json(),
+        "d": result.model_dump_json(),
+        "v": turn.version,
+        "vec": str(cache["vector"]) if cache else None,
+        "model": providers.space() if cache else None,
+    }
+    if turn.draft_id:
+        row = s.one(
+            "update drafts set embedding=cast(:vec as vector),embedding_model=:model,body=cast(:b as jsonb),analysis=cast(:d as jsonb),version=version+1 where org=:o and id=:i and owner_id=:u and version=:v and gid is null returning version",
+            **args,
+        )
+    else:
+        row = s.one(
+            "insert into drafts(org,id,owner_id,embedding,embedding_model,body,analysis) values(:o,:i,:u,cast(:vec as vector),:model,cast(:b as jsonb),cast(:d as jsonb)) returning version",
+            **args,
+        )
+    check(row, "Stale draft")
+    s.commit()
+    return {"id": i, "version": row["version"], "analysis": result}
+
+
+@router.post("/drafts/{i}/confirm", status_code=201)
+def confirm(s: DB, user: User, i: UUID, body: Confirmation):
+    user.require("citizen")
+    r = s.one(
+        "select * from drafts where org=:o and owner_id=:u and id=:i for update",
+        o=user.org,
+        u=user.uid,
+        i=i,
+    )
+    check(r, "Unknown draft", 404)
+    check(r["version"] == body.version, "Draft changed")
+    if r["gid"]:
+        return cases.project(cases.get(s, user, r["gid"]), user)
+    read_master(s, user.org)
+    d = r["analysis"]
+    if d["category"]:
+        check(
+            rules(s, user.org).get(d["category"], {}).get("revision") == d["revision"],
+            "Master changed",
+        )
+    return cases.submit(s, user, Submit.model_validate(r["body"]), str(i), draft=r)

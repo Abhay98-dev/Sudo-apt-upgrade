@@ -48,7 +48,15 @@ def test_browser(monkeypatch):
             except httpx.ConnectError:
                 time.sleep(0.2)
         with sync_playwright() as p:
-            browser = p.chromium.launch(channel="chrome", headless=True)
+            browser = p.chromium.launch(
+                channel="chrome",
+                headless=True,
+                args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+            )
+
+            def capture(page, number):
+                if os.getenv("DEMO_FRAMES"):
+                    page.screenshot(path=str(Path(os.environ["DEMO_FRAMES"]) / f"{number}.png"))
 
             def login(role):
                 page = browser.new_page(viewport={"width": 1320, "height": 840})
@@ -80,8 +88,36 @@ def test_browser(monkeypatch):
             citizen = login("citizen")
             citizen.get_by_text("New report").first.click()
             citizen.get_by_role("textbox").first.fill("प्रवेशद्वाराजवळ मोठा खड्डा आहे")
+            uploads = []
+            citizen.on(
+                "request", lambda req: uploads.append(req.url) if "/uploads/" in req.url else None
+            )
+            citizen.get_by_text("Record voice", exact=True).click()
+            citizen.get_by_text("Stop", exact=True).wait_for()
+            citizen.wait_for_timeout(350)
+            citizen.get_by_text("Stop", exact=True).click()
+            expect(citizen.locator("audio")).to_be_visible()
+            citizen.get_by_text("Remove recording").click()
+            expect(citizen.locator("audio")).to_have_count(0)
+            expect(citizen.get_by_text("Record voice")).to_be_enabled()
+            assert not uploads
+            capture(citizen, 1)
             citizen.get_by_text("Add location").click()
+            citizen.evaluate("""() => {
+               navigator.geolocation.watchPosition = (cb, fail, opts) => {
+                 window.gpsOptions = opts;
+                 window.fix = cb;
+                 setTimeout(()=>cb({coords:{latitude:25.6,longitude:85.1,accuracy:15000}}),0);
+                 return 42;
+               };
+               navigator.geolocation.clearWatch = () => {};
+            }""")
             citizen.get_by_text("Use my location").click()
+            expect(citizen.get_by_text("Approximate location", exact=False)).to_be_visible()
+            expect(citizen.get_by_label("Confirm pin")).to_be_disabled()
+            assert citizen.evaluate("gpsOptions.enableHighAccuracy && gpsOptions.maximumAge === 0")
+            citizen.evaluate("fix({coords:{latitude:19.15,longitude:77.32,accuracy:8}})")
+            expect(citizen.get_by_label("Latitude")).to_have_value("19.15")
             citizen.get_by_text("Confirm pin").click()
             citizen.get_by_text("Submit report").click()
             expect(citizen.get_by_text("Report registered")).to_be_visible()
@@ -89,13 +125,17 @@ def test_browser(monkeypatch):
             review.get_by_text("GRV-", exact=False).first.click()
             review.get_by_label("Category").select_option("ROADS")
             review.get_by_label("Officer").select_option(str(demo_id("ROADS")))
+            capture(review, 2)
             review.get_by_role("button", name="assign", exact=True).click()
             expect(review.get_by_text("assigned", exact=True).first).to_be_visible()
             officer = login("ROADS")
+            expect(officer.get_by_text("Public works", exact=True)).to_be_visible()
+            expect(officer.get_by_text("1 of 100 active assignments", exact=False)).to_be_visible()
             officer.get_by_text("GRV-", exact=False).first.click()
             officer.get_by_role("button", name="start", exact=True).click()
             officer.get_by_role("button", name="resolve", exact=True).wait_for()
             officer.locator("textarea").fill("Surface patched")
+            capture(officer, 3)
             officer.get_by_role("button", name="resolve", exact=True).click()
             expect(officer.get_by_text("resolved", exact=True).first).to_be_visible()
             citizen.reload()
@@ -103,30 +143,74 @@ def test_browser(monkeypatch):
             with db() as s:
                 for e in s.rows("select id from outbox_events where kind='notify'"):
                     deliver(str(e["id"]))
+            feedback = citizen.get_by_role("button", name="feedback", exact=True)
+            expect(feedback).to_be_disabled()
+            citizen.get_by_label("Rating", exact=True).select_option("4")
+            expect(feedback).to_be_enabled()
+            capture(citizen, 4)
             citizen.get_by_text("Notifications").first.click()
             expect(citizen.get_by_role("heading", name="Notifications")).to_be_visible()
             expect(citizen.get_by_role("button", name="resolved", exact=False).first).to_be_visible(
                 timeout=14000
             )
+            citizen.get_by_role("button", name="resolved", exact=False).first.click()
+            expect(citizen.get_by_text("Surface patched")).to_be_visible()
+            citizen.get_by_role("button", name="Back", exact=True).click()
+            expect(citizen.get_by_role("heading", name="Notifications")).to_be_visible()
+            citizen.get_by_role("button", name="Back", exact=True).click()
+            expect(citizen.get_by_text("Surface patched")).to_be_visible()
             from test_graph import enable, run
 
             enable(monkeypatch)
             citizen.set_viewport_size({"width": 390, "height": 844})
             citizen.get_by_label("Language").select_option("hi")
             citizen.get_by_text("नई शिकायत").first.click()
-            citizen.get_by_role("textbox").first.fill("सड़क पर गड्ढा और टूटा डामर")
+            citizen.get_by_role("textbox", name="समस्या का विवरण").fill("सड़क पर गड्ढा और टूटा डामर")
             citizen.get_by_text("शिकायत दर्ज करें").click()
             expect(citizen.get_by_text("शिकायत दर्ज हुई")).to_be_visible()
             run("analyze")
             review.get_by_role("link", name="Reviews").click()
             review.get_by_text("GRV-", exact=False).first.click()
             review.get_by_placeholder("Decision reason (required)").fill("Category checked")
+            review.get_by_label("Priority").select_option("HIGH")
+            expect(review.get_by_role("button", name="approve", exact=True)).to_be_disabled()
+            review.get_by_label("Priority").select_option("MEDIUM")
+            capture(review, 5)
             with review.expect_response(lambda r: r.url.endswith("/decision")) as response:
                 review.get_by_role("button", name="approve", exact=True).click()
             assert response.value.ok
             run("resume")
             citizen.reload()
             expect(citizen.get_by_text("सौंपी गई", exact=True).first).to_be_visible()
+            from app.catalog import install, read
+
+            with db.begin() as s:
+                install(s, settings.org_id, read())
+            person = login("other")
+            person.get_by_text("New report").first.click()
+            person.get_by_role("textbox").first.fill("Please help with a local service")
+            person.get_by_text("Review draft").click()
+            expect(person.get_by_text("Which service", exact=False)).to_be_visible()
+            capture(person, 6)
+            person.get_by_label("Service", exact=True).select_option("C004")
+            person.get_by_label("Taluka", exact=True).select_option("Nanded")
+            person.get_by_role("textbox").first.fill("Irregular water supply")
+            person.get_by_text("Review draft").click()
+            person.get_by_text("Confirm and register").wait_for()
+            capture(person, 7)
+            person.get_by_text("Confirm and register").click()
+            expect(person.get_by_text("Report registered")).to_be_visible()
+            run("analyze")
+            person.reload()
+            person.get_by_text("Sign out").wait_for(timeout=8000)
+            person.wait_for_timeout(750)
+            capture(person, 8)
+            admin = login("admin")
+            admin.get_by_role("link", name="Administration").click()
+            expect(admin.get_by_text("Department capacity", exact=True)).to_be_visible()
+            expect(admin.get_by_text("Official policies", exact=False)).to_be_visible()
+            expect(admin.get_by_text("Simulated department deliveries", exact=True)).to_be_visible()
+            expect(admin.get_by_text("Citizen-confirmed examples", exact=False)).to_be_visible()
             browser.close()
     finally:
         process.terminate()

@@ -1,3 +1,4 @@
+import json
 from typing import TypedDict
 
 import psycopg
@@ -7,13 +8,22 @@ from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 
 from app.ai import providers
-from app.ai.retrieval import search
+from app.ai.agents import (
+    ActionExecution,
+    CaseMemory,
+    Context,
+    DecisionPolicy,
+    DuplicateIntelligence,
+    Evidence,
+    Forecast,
+    Plan,
+    PredictiveIntelligence,
+)
+from app.ai.telemetry import span
+from app.catalog import rules
 from app.core.database import db, settings
 from app.modules.common import mask, sensitive
-from app.modules.registry import officers, rule
-from app.modules.reviews import execute
-from app.modules.routing import candidates
-from app.modules.sla import estimate
+from app.modules.registry import rule
 
 
 class State(TypedDict, total=False):
@@ -28,6 +38,7 @@ class State(TypedDict, total=False):
     evidence: dict
     estimate: dict
     outcome: str
+    plan: dict
 
 
 def checkpoint():
@@ -43,6 +54,11 @@ def checkpoint():
 
 def workflow(event, usage):
     org, gid = event["org"], event["gid"]
+
+    with db() as s:
+        correlation = s.one("select trace_id from grievances where org=:o and id=:i", o=org, i=gid)[
+            "trace_id"
+        ]
 
     def understand(state):
         with db() as s:
@@ -68,11 +84,62 @@ def workflow(event, usage):
                     "select distinct category from policy_rules where org=:o limit 100", o=org
                 )
             ]
+            master = rules(s, org)
+            cached = (
+                s.one(
+                    "select embedding::text vec from drafts where org=:o and gid=:g and id=:i and embedding_model=:m",
+                    o=org,
+                    g=gid,
+                    i=correlation,
+                    m=providers.space(),
+                )
+                if g["intake"] and g["input_version"] == 1
+                else None
+            )
         evidence = {"thread": state["thread"], "input_version": g["input_version"]}
         text = g["original_text"] + " " + " ".join(a["note"] for a in answers)
-        if g["restricted"] or sensitive(text):
+        d = g["intake"]
+        if d and d.get("category"):
+            evidence.update(
+                category=d["category"], language=d["language"], confidence=d["confidence"]
+            )
+        if g["restricted"] or g["identity_hidden"] or sensitive(text):
             return {"restricted": True, "reason": "Restricted intake", "evidence": evidence}
-        result = providers.analyze(mask(text), categories, usage)
+        if master:
+            if (
+                not d
+                or d["category"] not in master
+                or d["revision"] != master[d["category"]]["revision"]
+            ):
+                return {
+                    "restricted": True,
+                    "reason": "Unconfirmed or outdated master",
+                    "evidence": evidence,
+                }
+            m = master[d["category"]]
+            if m["identity_hiding"] or m["sensitive"]:
+                return {"restricted": True, "reason": "Protected policy", "evidence": evidence}
+            from app.ai.intake import clean
+
+            summary = clean(text)[:600] or "Unknown"
+            result = providers.Analysis(
+                language=d["language"],
+                summary=summary,
+                category=d["category"],
+                severity="URGENT" if m["default_priority"] == "CRITICAL" else m["default_priority"],
+                sensitivity_flags=[],
+                missing_fields=d["missing"],
+                uncertain=bool(answers)
+                or d["conflict"]
+                or d["confidence"] < settings.match_threshold,
+            )
+        else:
+            with span(correlation, "classification") as measurement:
+                result = providers.analyze(mask(text), categories, usage)
+                if usage:
+                    measurement.update(
+                        provider=usage[-1].get("provider"), tokens=usage[-1].get("tokens")
+                    )
         if result.sensitivity_flags or sensitive(result.summary) or result.category == "SENSITIVE":
             return {"restricted": True, "reason": "Sensitivity flag", "evidence": evidence}
         evidence.update(
@@ -90,7 +157,18 @@ def workflow(event, usage):
         ):
             reason = "Unclear, missing facts or elevated severity"
         try:
-            vector = providers.embed(mask(result.summary), usage)
+            with span(correlation, "embedding") as measurement:
+                vector = (
+                    json.loads(cached["vec"])
+                    if cached
+                    else providers.embed(mask(result.summary), usage)
+                )
+                if cached:
+                    measurement["result"] = "reused"
+                if usage:
+                    measurement.update(
+                        provider=usage[-1].get("provider"), tokens=usage[-1].get("tokens")
+                    )
         except providers.Unavailable:
             vector = []
             reason = reason or "Semantic lookup unavailable"
@@ -103,86 +181,142 @@ def workflow(event, usage):
             "model": providers.space(),
         }
 
-    def retrieve(state):
-        with db() as s:
-            c = state["category"]
-            p = rule(s, org, c)
-            if not p or not p["active"] or p["restricted"]:
-                return {
-                    "reason": "Unknown or restricted policy",
-                    "restricted": bool(p and p["restricted"]),
-                }
-            g = s.one("select * from grievances where org=:o and id=:i", o=org, i=gid)
-            evidence = dict(state["evidence"], policy=p["version"], department=p["department"])
-            v = state["vector"]
-            if v:
-                evidence.update(search(s, org, c, v))
-            matches = candidates(s, g, p, v, state["model"])
-            evidence["candidates"] = [dict(r, id=str(r["id"])) for r in matches]
-            reason = state["reason"]
-            if matches:
-                reason = "Possible duplicate"
-            if p["review"] or not p["enabled"]:
-                reason = reason or "Policy review"
-            if not any(row["similarity"] > 0.65 for row in evidence.get("history", [])):
-                reason = reason or "Insufficient historical support"
-            return {"reason": reason, "evidence": evidence}
+    def context(state):
+        return Context(
+            org=org,
+            gid=gid,
+            category=state["category"],
+            trace=correlation,
+            vector=state.get("vector", []),
+            model=state.get("model", ""),
+            summary=state["evidence"].get("summary", ""),
+        )
 
-    def propose(state):
-        e = state["evidence"]
-        if "department" not in e:
+    def memory(state):
+        c = context(state)
+        with db() as s:
+            p = rule(s, org, c.category)
+            master = rules(s, org)
+            if not p or not p["active"] or p["restricted"] or (master and c.category not in master):
+                return {"restricted": True, "reason": "Unknown or restricted policy"}
+            observed = CaseMemory().run(s, c, bool(master))
+            return {
+                "evidence": dict(
+                    state["evidence"],
+                    **observed.model_dump(),
+                    policy=p["version"],
+                    department=p["department"],
+                )
+            }
+
+    def duplicate(state):
+        c = context(state)
+        with db() as s:
+            g = s.one("select * from grievances where org=:o and id=:i", o=org, i=gid)
+            p = rule(s, org, c.category)
+            match = DuplicateIntelligence().run(s, c, g, p)
+        return {
+            "evidence": dict(
+                state["evidence"], candidates=match.candidates, decision=match.decision
+            )
+        }
+
+    def policy(state):
+        c = context(state)
+        with db() as s:
+            g = s.one("select intake from grievances where org=:o and id=:i", o=org, i=gid)
+            p = rule(s, org, c.category)
+            plan = DecisionPolicy().plan(
+                s,
+                c,
+                state["priority"],
+                p,
+                rules(s, org),
+                g["intake"],
+                Evidence(**state["evidence"]),
+                state["reason"],
+            )
+        return {"plan": plan.model_dump(mode="json")}
+
+    def predict(state):
+        plan = Plan.model_validate(state["plan"])
+        if not plan.route:
             return {}
         with db() as s:
-            eligible = [
-                r
-                for r in officers(s, org)
-                if r["department"] == e["department"]
-                and r["available"]
-                and r["workload"] < r["capacity"]
-            ]
-            if not eligible or state["priority"] == "UNKNOWN":
-                return {"reason": state["reason"] or "Officer or priority unavailable"}
-            officer = eligible[0]
-            proposal = {
-                "category": state["category"],
-                "priority": state["priority"],
-                "officer": str(officer["uid"]),
-                "policy_version": e["policy"],
-            }
             return {
-                "proposal": proposal,
-                "estimate": estimate(
-                    s,
-                    org,
-                    state["category"],
-                    state["priority"],
-                    officer["workload"] / officer["capacity"],
-                ),
+                "estimate": PredictiveIntelligence()
+                .forecast(s, context(state), plan)
+                .model_dump(exclude_none=True)
             }
+
+    def authorize(state):
+        plan = DecisionPolicy().finalize(
+            Plan.model_validate(state["plan"]),
+            Forecast(**state["estimate"]) if state.get("estimate") else None,
+        )
+        return {
+            "evidence": dict(
+                state["evidence"], forecast=state.get("estimate"), priority=plan.priority
+            ),
+            "reason": plan.reason,
+            "proposal": plan.route.model_dump(mode="json") if plan.route else None,
+        }
 
     def gate(state):
         with db.begin() as s:
-            return {"outcome": execute(s, event, state)}
+            result = ActionExecution().run(s, event, state)
+            return {"outcome": result.outcome}
 
     def wait_review(state):
+        with span(correlation, "review.wait") as metadata:
+            metadata["review"] = True
         interrupt({"reason": state.get("reason", "review")})
+        with span(correlation, "review.resume") as metadata:
+            metadata["result"] = "resumed"
         return {}
+
+    def observed(name, node):
+        def invoke(state):
+            with span(correlation, name) as metadata:
+                result = node(state)
+                e = result.get("evidence", {})
+                metadata.update(
+                    result=result.get("outcome", "ok"),
+                    handoff=name,
+                    confidence=e.get("confidence"),
+                    review=bool(result.get("reason")),
+                    policy=e.get("policy"),
+                    refs=[r["id"] for r in e.get("history", [])],
+                    count=len(e.get("candidates", [])),
+                    risk=result.get("estimate", {}).get("risk"),
+                )
+                return result
+
+        return invoke
 
     graph = StateGraph(State)
     for name, node in [
         ("understand", understand),
-        ("retrieve", retrieve),
-        ("propose", propose),
+        ("memory", memory),
+        ("duplicates", duplicate),
+        ("policy", policy),
+        ("predict", predict),
+        ("authorize", authorize),
         ("gate", gate),
         ("human", wait_review),
     ]:
-        graph.add_node(name, node)
+        graph.add_node(name, observed(name, node) if name != "human" else node)
     graph.add_edge(START, "understand")
     graph.add_conditional_edges(
-        "understand", lambda st: "gate" if st.get("restricted") else "retrieve"
+        "understand", lambda st: "gate" if st.get("restricted") else "memory"
     )
-    graph.add_edge("retrieve", "propose")
-    graph.add_edge("propose", "gate")
+    graph.add_conditional_edges(
+        "memory", lambda st: "gate" if st.get("restricted") else "duplicates"
+    )
+    graph.add_edge("duplicates", "policy")
+    graph.add_edge("policy", "predict")
+    graph.add_edge("predict", "authorize")
+    graph.add_edge("authorize", "gate")
     graph.add_conditional_edges("gate", lambda st: "human" if st["outcome"] == "review" else END)
     graph.add_edge("human", "gate")
     return graph

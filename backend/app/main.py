@@ -15,9 +15,11 @@ from redis.retry import Retry
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteError
 
+from app.ai.intake import router as intake
 from app.core.config import settings
 from app.core.database import db
 from app.modules.api import router
+from app.modules.dispatch import router as dispatch
 from app.modules.media import router as media
 from app.modules.operations import router as operations
 from app.modules.reviews import router as reviews
@@ -81,10 +83,13 @@ async def track(request: Request, call_next):
     request.state.id = str(uuid4())
     start = time.monotonic()
     try:
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith(("/api/", "/mock-api/")):
             await run_in_threadpool(limit, request.client.host if request.client else "local", 600)
+            length = request.headers.get("content-length", "0")
+            if not length.isdecimal() or len(length) > 10:
+                raise HTTPException(400, "Invalid length")
             if (
-                int(request.headers.get("content-length", 0)) > 9_000_000
+                int(length) > (8_500_000 if request.method == "PUT" else 64_000)
                 or "transfer-encoding" in request.headers
             ):
                 raise HTTPException(413, "Send a bounded request")
@@ -146,6 +151,8 @@ def ready():
 
 
 app.include_router(router)
+app.include_router(intake)
+app.include_router(dispatch)
 app.include_router(reviews)
 
 app.include_router(media)

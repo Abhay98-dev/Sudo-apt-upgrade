@@ -1,11 +1,13 @@
 import json
 import math
+import random
 import time
 from typing import Literal
 
 import httpx
 from pydantic import Field
 
+from app.ai import budget
 from app.core.config import settings as cfg
 from app.modules.schemas import Input
 
@@ -35,7 +37,17 @@ def request(usage, name, model, url, headers, parse, **kwargs):
         record = {"provider": name, "model": model}
         usage.append(record)
         try:
-            r = httpx.post(url, headers=headers, timeout=cfg.provider_timeout, **kwargs)
+            with budget.permit(name + ":" + model):
+                r = httpx.post(
+                    url,
+                    headers=headers,
+                    timeout=httpx.Timeout(cfg.provider_timeout, read=cfg.gemini_read_timeout)
+                    if name == "gemini"
+                    else cfg.provider_timeout,
+                    trust_env=False,
+                    follow_redirects=False,
+                    **kwargs,
+                )
             record["status"] = r.status_code
             r.raise_for_status()
             data = r.json()
@@ -43,6 +55,9 @@ def request(usage, name, model, url, headers, parse, **kwargs):
                 "usage", {}
             ).get("total_tokens")
             return parse(data)
+        except budget.Exhausted:
+            record["error"] = "budget"
+            raise Unavailable(name) from None
         except (
             httpx.HTTPError,
             ValueError,
@@ -52,11 +67,24 @@ def request(usage, name, model, url, headers, parse, **kwargs):
             AttributeError,
         ) as exc:
             record["error"] = type(exc).__name__
+            # A second long generation can exhaust the workflow deadline.
+            if (
+                name == "gemini"
+                and isinstance(exc, httpx.TimeoutException)
+                and cfg.fallback_enabled
+                and cfg.fallback_ai_api_key
+                and cfg.fallback_ai_model
+                and cfg.fallback_ai_base_url.startswith("https://")
+            ):
+                break
             if record.get("status") == 429:
+                budget.pause(name + ":" + model)
                 cooldown[name] = time.monotonic() + 60
                 break
+            if 400 <= record.get("status", 0) < 500 and record["status"] != 408:
+                break
             if attempt == 0:
-                time.sleep(0.35)
+                time.sleep(0.25 * 2**attempt + random.uniform(0, 0.15))
         finally:
             record["ms"] = round((time.monotonic() - start) * 1000)
     raise Unavailable(name)
@@ -120,7 +148,12 @@ def space():
 
 def vector(data):
     v = data["embedding"]["values"]
-    if len(v) != 768 or not all(math.isfinite(x) for x in v) or not any(v):
+    if (
+        not isinstance(v, list)
+        or len(v) != 768
+        or not all(type(x) in (int, float) and math.isfinite(x) and abs(x) < 1e10 for x in v)
+        or not any(v)
+    ):
         raise ValueError("Invalid embedding")
     return v
 
