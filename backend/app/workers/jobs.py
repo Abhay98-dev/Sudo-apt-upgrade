@@ -175,15 +175,36 @@ def finish(s, e, usage, error=None):
                 outcome="failed",
             )
         if error and e["kind"] in ("analyze", "resume"):
+            keep_in_review = bool(terminal and e["kind"] == "resume")
             updated = s.one(
-                """update grievances set processing_status=:p,status=case when :terminal and status='UNDER_REVIEW' then 'TRIAGE' else status end
-            where org=:o and id=:g and version=:v returning id""",
+                """update grievances set processing_status=:p,
+                status=case when :terminal and status='UNDER_REVIEW' and not :keep then 'TRIAGE' else status end
+            where org=:o and id=:g and version=:v returning id, status""",
                 o=e["org"],
                 g=e["gid"],
                 p="MANUAL_REQUIRED" if terminal else "RETRYING",
                 v=e["payload"]["version"],
                 terminal=terminal,
+                keep=keep_in_review,
             )
+            if updated and keep_in_review and updated["status"] == "UNDER_REVIEW":
+                # B11: keep failed resume visible in /reviews in the same transaction.
+                prior = s.one(
+                    "select proposal, evidence from human_reviews where org=:o and id=:r",
+                    o=e["org"],
+                    r=e["payload"].get("review"),
+                )
+                s.run(
+                    """insert into human_reviews(org,gid,case_version,proposal,reason,evidence)
+                    values(:o,:g,:v,cast(:p as jsonb),:reason,cast(:ev as jsonb))
+                    on conflict do nothing""",
+                    o=e["org"],
+                    g=e["gid"],
+                    v=e["payload"]["version"],
+                    p=json.dumps(prior["proposal"]) if prior else "null",
+                    reason=f"Resume failed ({error}); manual review required",
+                    ev=json.dumps(prior["evidence"], default=str) if prior else "{}",
+                )
             if updated and terminal:
                 emit(s, e["org"], e["gid"], "notify", role="reviewer", message="MANUAL_REQUIRED")
 

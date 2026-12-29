@@ -1,0 +1,341 @@
+"""Extension 06: spatial-temporal recurring hotspot & root-cause analysis.
+
+Separates duplicate reports of a single incident from genuinely recurring
+incidents that return after earlier repairs. Pure logic stays DB-free so it
+can run in unit tests, batch jobs, and FastAPI endpoints without LLM cost.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from math import asin, cos, radians, sin, sqrt
+from typing import Any
+
+EARTH_RADIUS_M = 6_371_000.0
+DEFAULT_RADIUS_M = 200.0
+DEFAULT_WINDOW_DAYS = 365
+DEFAULT_MIN_GAP_DAYS = 7
+
+# Cross-category pairs that commonly share a physical root cause.
+CROSS_CATEGORY_ROOT_CAUSES: list[tuple[frozenset[str], str]] = [
+    (
+        frozenset({"C003", "C001"}),
+        "Possible leaking or damaged underground water main weakening the road surface.",
+    ),
+    (
+        frozenset({"C003", "C008"}),
+        "Possible recurring pipe leak or drainage surcharge affecting the same corridor.",
+    ),
+    (
+        frozenset({"C008", "C001"}),
+        "Possible blocked drainage causing waterlogging and repeated road surface damage.",
+    ),
+    (
+        frozenset({"C003", "C004"}),
+        "Possible intermittent supply fault linked to recurring pipeline leakage.",
+    ),
+    (
+        frozenset({"C009", "C010"}),
+        "Possible recurring electrical feeder or pole wiring fault in this corridor.",
+    ),
+]
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Return great-circle distance in metres between two WGS84 points."""
+    p1, p2 = radians(lat1), radians(lat2)
+    dp = radians(lat2 - lat1)
+    dl = radians(lon2 - lon1)
+    a = sin(dp / 2) ** 2 + cos(p1) * cos(p2) * sin(dl / 2) ** 2
+    return 2 * EARTH_RADIUS_M * asin(min(1.0, sqrt(a)))
+
+
+def _as_utc(value: datetime | str | None) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
+        parsed = value
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _cell_key(lat: float, lon: float, radius_m: float) -> tuple[int, int]:
+    """Coarse grid bucket (~radius_m) so neighbour lookup avoids O(n^2) scans."""
+    lat_step = max(radius_m / 111_320.0, 1e-6)
+    cos_lat = max(cos(radians(lat)), 0.1)
+    lon_step = max(radius_m / (111_320.0 * cos_lat), 1e-6)
+    return int(lat // lat_step), int(lon // lon_step)
+
+
+def _cluster_incidents(incidents: list[dict[str, Any]], radius_m: float) -> list[list[dict[str, Any]]]:
+    """Cluster nearby incidents using spatial-grid bucketing + Union-Find."""
+    n = len(incidents)
+    if not n:
+        return []
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for idx, item in enumerate(incidents):
+        lat, lon = float(item["latitude"]), float(item["longitude"])
+        key = _cell_key(lat, lon, radius_m)
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                for other in buckets.get((key[0] + di, key[1] + dj), ()):
+                    olat = float(incidents[other]["latitude"])
+                    olon = float(incidents[other]["longitude"])
+                    if haversine_m(lat, lon, olat, olon) <= radius_m:
+                        union(idx, other)
+        buckets[key].append(idx)
+
+    groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for idx, item in enumerate(incidents):
+        groups[find(idx)].append(item)
+    return list(groups.values())
+
+
+def _root_cause_hypothesis(categories: list[str], repaired_count: int) -> tuple[str, str]:
+    cat_set = set(categories)
+    for pair, explanation in CROSS_CATEGORY_ROOT_CAUSES:
+        if pair.issubset(cat_set):
+            return (
+                explanation,
+                "Moderate uncertainty: inferred from nearby category co-occurrence and timing, "
+                "not a physical engineering inspection. Verify underground assets on site.",
+            )
+    if len(cat_set) == 1:
+        only = next(iter(cat_set))
+        if repaired_count >= 1:
+            return (
+                f"Repeated {only} failures returned after earlier repair(s) at this location; "
+                "patch repairs may not be addressing the underlying asset condition.",
+                "Moderate uncertainty: repeated tickets indicate correlation in space and time, "
+                "not confirmed cause. Field inspection is required before capital work.",
+            )
+        return (
+            f"Multiple distinct {only} incidents occurred at different times in this area.",
+            "Higher uncertainty: previous repairs are not yet confirmed complete for every "
+            "incident. Confirm work-order outcomes before classifying as chronic failure.",
+        )
+    return (
+        "Multiple civic categories recurred in the same area over time; check for a shared "
+        "local asset or contractor issue.",
+        "Higher uncertainty: mixed categories can reflect coincidental proximity. "
+        "Verify exact site assets during preventive inspection.",
+    )
+
+
+@dataclass(frozen=True)
+class HotspotConfig:
+    radius_m: float = DEFAULT_RADIUS_M
+    window_days: int = DEFAULT_WINDOW_DAYS
+    min_gap_days: int = DEFAULT_MIN_GAP_DAYS
+    min_incidents: int = 2
+    min_duplicate_reports: int = 2
+
+
+def analyze_hotspots(
+    records: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    config: HotspotConfig = HotspotConfig(),
+) -> dict[str, Any]:
+    """Separate duplicate reports of one incident from recurring hotspots.
+
+    Each input record represents a non-restricted grievance with keys:
+      tracking_id, category, status, created, resolved (optional),
+      incident_id (optional), latitude, longitude, taluka (optional).
+    """
+    ref_now = _as_utc(now) or datetime.now(UTC)
+    visible: list[dict[str, Any]] = []
+    for row in records:
+        if row.get("restricted") or row.get("identity_hidden"):
+            continue
+        if row.get("latitude") is None or row.get("longitude") is None:
+            continue
+        created = _as_utc(row.get("created"))
+        if created is None:
+            continue
+        age_days = (ref_now - created).total_seconds() / 86_400.0
+        if age_days > config.window_days:
+            continue
+        visible.append(
+            {
+                **row,
+                "_created": created,
+                "_resolved": _as_utc(row.get("resolved")),
+            }
+        )
+
+    # 1. Group reports belonging to the same physical incident_id.
+    by_incident: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    incident_summaries: list[dict[str, Any]] = []
+    for row in visible:
+        inc_id = str(row["incident_id"]) if row.get("incident_id") else f"solo:{row['tracking_id']}"
+        by_incident[inc_id].append(row)
+
+    duplicate_groups: list[dict[str, Any]] = []
+    for inc_id, members in by_incident.items():
+        members.sort(key=lambda r: r["_created"])
+        categories = sorted({str(r["category"]) for r in members if r.get("category")})
+        created_first = members[0]["_created"]
+        created_last = members[-1]["_created"]
+        resolved_times = [r["_resolved"] for r in members if r["_resolved"] is not None]
+        is_repaired = bool(resolved_times) or any(
+            str(r.get("status", "")).upper() in ("RESOLVED", "CLOSED") for r in members
+        )
+        avg_lat = sum(float(r["latitude"]) for r in members) / len(members)
+        avg_lon = sum(float(r["longitude"]) for r in members) / len(members)
+        talukas = [str(r["taluka"]) for r in members if r.get("taluka")]
+        summary = {
+            "incident_id": inc_id if not inc_id.startswith("solo:") else None,
+            "category": categories[0] if categories else None,
+            "categories": categories,
+            "report_count": len(members),
+            "tracking_ids": [str(r["tracking_id"]) for r in members],
+            "first_reported": created_first.isoformat(),
+            "last_reported": created_last.isoformat(),
+            "repaired": is_repaired,
+            "resolved_at": max(resolved_times).isoformat() if resolved_times else None,
+            "latitude": avg_lat,
+            "longitude": avg_lon,
+            "broad_location": {
+                "latitude": round(avg_lat, 3),
+                "longitude": round(avg_lon, 3),
+                "taluka": Counter(talukas).most_common(1)[0][0] if talukas else None,
+            },
+            "_created": created_first,
+            "_resolved": max(resolved_times) if resolved_times else None,
+        }
+        incident_summaries.append(summary)
+
+        # Multiple reports tied to ONE incident => duplicate group, NOT recurring failure.
+        if len(members) >= config.min_duplicate_reports and not inc_id.startswith("solo:"):
+            duplicate_groups.append(
+                {
+                    "incident_id": inc_id,
+                    "category": summary["category"],
+                    "report_count": len(members),
+                    "tracking_ids": summary["tracking_ids"],
+                    "first_reported": summary["first_reported"],
+                    "last_reported": summary["last_reported"],
+                    "broad_location": summary["broad_location"],
+                    "classification": "duplicate_reports_of_one_incident",
+                    "reason": (
+                        f"{len(members)} citizen reports are linked to one physical incident; "
+                        "these are duplicate reports, not a recurring failure over time."
+                    ),
+                }
+            )
+
+    # 2. Cluster DISTINCT incidents spatially and detect recurrence over time.
+    recurring_hotspots: list[dict[str, Any]] = []
+    for cluster in _cluster_incidents(incident_summaries, config.radius_m):
+        if len(cluster) < config.min_incidents:
+            continue
+        cluster.sort(key=lambda c: c["_created"])
+        total_span_days = (cluster[-1]["_created"] - cluster[0]["_created"]).total_seconds() / 86_400.0
+        if total_span_days < config.min_gap_days:
+            # Close in time without prior repair => likely concurrent reports, not recurrence.
+            continue
+
+        repaired_before_next = 0
+        gaps_days: list[float] = []
+        for prev, nxt in zip(cluster, cluster[1:], strict=False):
+            gap = (nxt["_created"] - prev["_created"]).total_seconds() / 86_400.0
+            gaps_days.append(round(gap, 1))
+            if prev["repaired"] and (prev["_resolved"] is None or prev["_resolved"] <= nxt["_created"]):
+                repaired_before_next += 1
+
+        if repaired_before_next == 0 and total_span_days < 30:
+            continue
+
+        all_categories = sorted({c for item in cluster for c in item["categories"]})
+        hypothesis, uncertainty = _root_cause_hypothesis(all_categories, repaired_before_next)
+        avg_lat = sum(item["latitude"] for item in cluster) / len(cluster)
+        avg_lon = sum(item["longitude"] for item in cluster) / len(cluster)
+        talukas = [
+            item["broad_location"]["taluka"]
+            for item in cluster
+            if item["broad_location"]["taluka"]
+        ]
+        cited_cases = [
+            {
+                "incident_id": item["incident_id"],
+                "tracking_ids": item["tracking_ids"],
+                "category": item["category"],
+                "first_reported": item["first_reported"],
+                "resolved_at": item["resolved_at"],
+                "repaired": item["repaired"],
+                "broad_location": item["broad_location"],
+            }
+            for item in cluster
+        ]
+        recurring_hotspots.append(
+            {
+                "classification": "recurring_hotspot",
+                "distinct_incidents": len(cluster),
+                "total_reports": sum(item["report_count"] for item in cluster),
+                "categories": all_categories,
+                "repaired_then_recurred": repaired_before_next,
+                "span_days": round(total_span_days, 1),
+                "gaps_days": gaps_days,
+                "broad_location": {
+                    "latitude": round(avg_lat, 3),
+                    "longitude": round(avg_lon, 3),
+                    "taluka": Counter(talukas).most_common(1)[0][0] if talukas else None,
+                    "radius_m": config.radius_m,
+                },
+                "root_cause_hypothesis": hypothesis,
+                "uncertainty_note": uncertainty,
+                "cited_cases": cited_cases,
+                "reason": (
+                    f"{len(cluster)} distinct incidents occurred within {int(config.radius_m)} m "
+                    f"over {round(total_span_days, 1)} days"
+                    + (
+                        f" ({repaired_before_next} recurred after earlier repair)."
+                        if repaired_before_next
+                        else "."
+                    )
+                ),
+                "inspection_proposal": {
+                    "status": "proposed_for_officer_review",
+                    "action": "PREVENTIVE_INSPECTION",
+                    "recommended_categories": all_categories,
+                    "summary": (
+                        f"Schedule one root-cause site inspection covering {', '.join(all_categories)} "
+                        f"near ({round(avg_lat, 3)}, {round(avg_lon, 3)}) before approving another patch repair."
+                    ),
+                },
+            }
+        )
+
+    duplicate_groups.sort(key=lambda g: g["report_count"], reverse=True)
+    recurring_hotspots.sort(
+        key=lambda h: (h["repaired_then_recurred"], h["distinct_incidents"], h["span_days"]),
+        reverse=True,
+    )
+    return {
+        "window_days": config.window_days,
+        "radius_m": config.radius_m,
+        "min_gap_days": config.min_gap_days,
+        "duplicate_groups": duplicate_groups,
+        "recurring_hotspots": recurring_hotspots,
+        "summary": {
+            "duplicate_group_count": len(duplicate_groups),
+            "recurring_hotspot_count": len(recurring_hotspots),
+        },
+    }

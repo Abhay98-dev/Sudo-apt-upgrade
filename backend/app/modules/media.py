@@ -103,6 +103,22 @@ def upload(
     )
     check(row and row["size"] == len(content), "Upload unavailable", 404)
     s.rollback()
+    if row["mime"].startswith("image"):
+        from app.modules.evidence_verify import extract_image_evidence
+
+        try:
+            # Ext 04: extract EXIF time/GPS, hashes, and sharpness BEFORE sanitize() strips EXIF.
+            # Persisting staff-only metadata to DB columns waits for migration 008.
+            _evidence = extract_image_evidence(content)
+            import structlog
+
+            structlog.get_logger().info(
+                "image_evidence_extracted",
+                attachment_id=str(aid),
+                **_evidence.to_safe_log_dict(),
+            )
+        except ValueError:
+            raise HTTPException(422, "Invalid image") from None
     data = sanitize(content, row["mime"])
     storage(
         "POST", f"evidence/{user.org}/{aid}", headers={"Content-Type": row["mime"]}, content=data

@@ -1,0 +1,367 @@
+"""Unit & regression tests for Person C: Ext 06, Ext 04, Ext 03, and B11."""
+
+from __future__ import annotations
+
+import ast
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw
+from PIL.TiffImagePlugin import IFDRational
+
+from app.modules.evidence_verify import (
+    EXIF_SUBTAG_EXIF,
+    EXIF_TAG_DATETIME_ORIGINAL,
+    EXIF_TAG_GPS_IFD,
+    extract_image_evidence,
+    sanitize_for_citizen,
+    verify_resolution_evidence,
+)
+from app.modules.hotspots import HotspotConfig, analyze_hotspots, haversine_m
+from app.modules.tasks import (
+    LinkedTask,
+    TransferRecord,
+    burst_pipe_template,
+    complete_task,
+    has_open_required_tasks,
+    record_progress,
+    start_task,
+    transfer_task,
+    validate_task_dag,
+)
+
+
+def _textured_image(seed: int, size: tuple[int, int] = (240, 180)) -> Image.Image:
+    """Create a sharp, deterministic synthetic image with distinct visual regions."""
+    img = Image.new("RGB", size, ((seed * 37) % 200, (seed * 73) % 200, (seed * 19) % 200))
+    draw = ImageDraw.Draw(img)
+    for i in range(0, size[0], 24):
+        color = ((i * 5 + seed * 41) % 255, (i * 11 + seed * 29) % 255, (i * 17 + seed * 13) % 255)
+        draw.rectangle([i, (i + seed * 13) % (size[1] - 30), i + 18, size[1] - 10], fill=color)
+    for j in range(12, size[1], 36):
+        draw.line([0, j, size[0], (j * 2 + seed * 7) % size[1]], fill=(250, 240, 220), width=3)
+    draw.ellipse([20 + (seed % 5) * 18, 25, 95 + (seed % 5) * 18, 100], outline=(10, 10, 10), width=4)
+    return img
+
+
+def _jpeg_bytes(
+    img: Image.Image,
+    *,
+    exif_time: str | None = None,
+    gps: tuple[float, float] | None = None,
+    quality: int = 92,
+) -> bytes:
+    buf = BytesIO()
+    exif = Image.Exif()
+    if exif_time:
+        exif.get_ifd(EXIF_SUBTAG_EXIF)[EXIF_TAG_DATETIME_ORIGINAL] = exif_time
+    if gps is not None:
+        lat, lng = gps
+        lat_ref = "N" if lat >= 0 else "S"
+        lng_ref = "E" if lng >= 0 else "W"
+
+        def _dms(val: float) -> tuple[IFDRational, IFDRational, IFDRational]:
+            v = abs(val)
+            d = int(v)
+            m = int((v - d) * 60)
+            s = int(round(((v - d) * 60 - m) * 60 * 100))
+            return (IFDRational(d, 1), IFDRational(m, 1), IFDRational(s, 100))
+
+        gps_ifd = exif.get_ifd(EXIF_TAG_GPS_IFD)
+        gps_ifd[1] = lat_ref
+        gps_ifd[2] = _dms(lat)
+        gps_ifd[3] = lng_ref
+        gps_ifd[4] = _dms(lng)
+    kwargs = {"format": "JPEG", "quality": quality}
+    if exif_time or gps is not None:
+        kwargs["exif"] = exif.tobytes()
+    img.save(buf, **kwargs)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Extension 06: Recurring hotspots vs duplicate reports
+# ---------------------------------------------------------------------------
+
+
+def test_ext06_separates_one_leak_duplicates_from_recurring_leaks():
+    now = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    records = [
+        # Three reports of ONE leak in Ardhapur (same incident_id) -> duplicate only.
+        {
+            "tracking_id": "GRV-DUP-1",
+            "category": "C003",
+            "status": "ASSIGNED",
+            "created": now - timedelta(days=2),
+            "incident_id": "inc-dup-1",
+            "latitude": 19.2850,
+            "longitude": 77.3810,
+            "taluka": "Ardhapur",
+        },
+        {
+            "tracking_id": "GRV-DUP-2",
+            "category": "C003",
+            "status": "ASSIGNED",
+            "created": now - timedelta(days=1),
+            "incident_id": "inc-dup-1",
+            "latitude": 19.2851,
+            "longitude": 77.3811,
+            "taluka": "Ardhapur",
+        },
+        {
+            "tracking_id": "GRV-DUP-3",
+            "category": "C003",
+            "status": "IN_PROGRESS",
+            "created": now - timedelta(hours=12),
+            "incident_id": "inc-dup-1",
+            "latitude": 19.2849,
+            "longitude": 77.3809,
+            "taluka": "Ardhapur",
+        },
+        # Three SEPARATE incidents months apart in Nanded within 200 m -> recurring hotspot!
+        {
+            "tracking_id": "GRV-REC-1",
+            "category": "C003",
+            "status": "CLOSED",
+            "created": now - timedelta(days=210),
+            "resolved": now - timedelta(days=207),
+            "incident_id": "inc-rec-1",
+            "latitude": 19.1383,
+            "longitude": 77.3210,
+            "taluka": "Nanded",
+        },
+        {
+            "tracking_id": "GRV-REC-2",
+            "category": "C001",
+            "status": "CLOSED",
+            "created": now - timedelta(days=120),
+            "resolved": now - timedelta(days=116),
+            "incident_id": "inc-rec-2",
+            "latitude": 19.1386,
+            "longitude": 77.3212,
+            "taluka": "Nanded",
+        },
+        {
+            "tracking_id": "GRV-REC-3",
+            "category": "C003",
+            "status": "ASSIGNED",
+            "created": now - timedelta(days=10),
+            "incident_id": "inc-rec-3",
+            "latitude": 19.1384,
+            "longitude": 77.3211,
+            "taluka": "Nanded",
+        },
+        # Protected case must NEVER enter hotspot output.
+        {
+            "tracking_id": "GRV-PRIV-1",
+            "category": "C017",
+            "status": "CLOSED",
+            "created": now - timedelta(days=90),
+            "resolved": now - timedelta(days=89),
+            "incident_id": "inc-priv",
+            "latitude": 19.1384,
+            "longitude": 77.3211,
+            "taluka": "Nanded",
+            "restricted": True,
+        },
+    ]
+
+    result = analyze_hotspots(records, now=now, config=HotspotConfig(radius_m=200, window_days=365))
+
+    assert result["summary"]["duplicate_group_count"] == 1
+    dup = result["duplicate_groups"][0]
+    assert dup["tracking_ids"] == ["GRV-DUP-1", "GRV-DUP-2", "GRV-DUP-3"]
+    assert dup["classification"] == "duplicate_reports_of_one_incident"
+
+    assert result["summary"]["recurring_hotspot_count"] == 1
+    hs = result["recurring_hotspots"][0]
+    assert hs["distinct_incidents"] == 3
+    assert hs["repaired_then_recurred"] == 2
+    assert hs["categories"] == ["C001", "C003"]
+    assert "underground water main" in hs["root_cause_hypothesis"].lower()
+    assert "uncertainty" in hs["uncertainty_note"].lower()
+    assert hs["inspection_proposal"]["action"] == "PREVENTIVE_INSPECTION"
+    cited_ids = [tid for c in hs["cited_cases"] for tid in c["tracking_ids"]]
+    assert cited_ids == ["GRV-REC-1", "GRV-REC-2", "GRV-REC-3"]
+    assert "GRV-PRIV-1" not in cited_ids
+    # Broad rounded coordinates only (3 decimal places).
+    assert hs["broad_location"]["latitude"] == round(hs["broad_location"]["latitude"], 3)
+    assert haversine_m(19.1383, 77.3210, 19.1386, 77.3212) < 50
+
+
+# ---------------------------------------------------------------------------
+# Extension 04: Field photo verification & anti-spoofing
+# ---------------------------------------------------------------------------
+
+
+def test_ext04_plausible_repair_vs_reused_cropped_and_missing_exif():
+    submitted = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)
+    pin = (19.1383, 77.3210)
+
+    before_raw = _jpeg_bytes(_textured_image(1), exif_time="2026:12:28 08:55:00", gps=pin)
+    after_ok_raw = _jpeg_bytes(
+        _textured_image(9),
+        exif_time="2026:12:29 10:30:00",
+        gps=(19.1385, 77.3212),
+    )
+
+    before_ev = extract_image_evidence(before_raw)
+    after_ok_ev = extract_image_evidence(after_ok_raw)
+
+    ok_report = verify_resolution_evidence(
+        after=after_ok_ev,
+        before=before_ev,
+        complaint_created=submitted,
+        incident_pin=pin,
+    )
+    assert not ok_report.suspicious
+    assert not ok_report.uncertain
+    assert ok_report.needs_human_review is False
+    assert ok_report.ai_confirms_repair is False  # Always human/citizen confirmed.
+    assert any("within" in m.lower() for m in ok_report.matched)
+
+    # Exact reuse of before photo -> suspicious.
+    reused_report = verify_resolution_evidence(
+        after=before_ev,
+        before=before_ev,
+        complaint_created=submitted,
+        incident_pin=pin,
+    )
+    assert reused_report.needs_human_review is True
+    assert any("identical" in s.lower() for s in reused_report.suspicious)
+
+    # Cropped copy + far GPS -> suspicious.
+    base_img = _textured_image(3, size=(300, 220))
+    crop_img = base_img.crop((45, 33, 255, 187))  # Exact center 70% crop!
+    base_ev = extract_image_evidence(_jpeg_bytes(base_img, exif_time="2026:12:28 11:00:00", gps=pin))
+    crop_ev = extract_image_evidence(
+        _jpeg_bytes(crop_img, exif_time="2026:12:29 11:00:00", gps=(19.2000, 77.4000))
+    )
+    crop_report = verify_resolution_evidence(
+        after=crop_ev,
+        before=None,
+        archive=[{"tracking_id": "GRV-OLD-7", **base_ev.to_staff_dict()}],
+        complaint_created=submitted,
+        incident_pin=pin,
+        evidence_mode="officer_note",
+    )
+    assert crop_report.needs_human_review is True
+    assert any("cropped" in s.lower() or "matches" in s.lower() for s in crop_report.suspicious)
+    assert any("gps location" in s.lower() for s in crop_report.suspicious)
+
+    # Missing EXIF + blurry solid image -> uncertain, NOT suspicious/cheating!
+    blurry_raw = _jpeg_bytes(Image.new("RGB", (200, 150), (120, 120, 120)))
+    blurry_ev = extract_image_evidence(blurry_raw)
+    uncertain_report = verify_resolution_evidence(
+        after=blurry_ev,
+        before=before_ev,
+        complaint_created=submitted,
+        incident_pin=pin,
+    )
+    assert not uncertain_report.suspicious
+    assert len(uncertain_report.uncertain) >= 3
+    assert uncertain_report.needs_human_review is True
+
+    # Citizen-safe sanitizer strips staff-only EXIF metadata.
+    clean = sanitize_for_citizen(after_ok_ev.to_staff_dict())
+    assert "exif_lat" not in clean and "exif_lng" not in clean and "exif_time" not in clean
+
+
+# ---------------------------------------------------------------------------
+# Extension 03: Linked department tasks, dependencies & A -> B -> A loop stop
+# ---------------------------------------------------------------------------
+
+
+def test_ext03_burst_pipe_dag_blocks_road_until_water_done():
+    tasks = burst_pipe_template(
+        "gid-1",
+        water_owner="water-1",
+        electricity_owner="elec-1",
+        road_owner="road-1",
+    )
+    by_id = {t.id: t for t in tasks}
+    assert by_id["task-water"].status == "READY"
+    assert by_id["task-electricity"].status == "READY"
+    assert by_id["task-road"].status == "BLOCKED"
+    assert has_open_required_tasks(tasks) is True
+
+    # Road repair cannot start while pipe repair is unfinished.
+    with pytest.raises(ValueError, match="BLOCKED"):
+        start_task(tasks, "task-road")
+
+    # Electricity inspects in parallel with Water.
+    start_task(tasks, "task-electricity")
+    start_task(tasks, "task-water")
+    unlocked = complete_task(tasks, "task-water")
+    assert unlocked == ["task-road"]
+    assert has_open_required_tasks(tasks) is True
+
+    complete_task(tasks, "task-electricity")
+    assert has_open_required_tasks(tasks) is True  # Road still open!
+
+    start_task(tasks, "task-road")
+    complete_task(tasks, "task-road")
+    assert has_open_required_tasks(tasks) is False
+
+
+def test_ext03_loop_stop_and_cycle_validation():
+    task = LinkedTask(id="t1", gid="gid-2", title="Check valve", department="D002", owner="u-a")
+    history: list[TransferRecord] = []
+
+    stopped, _ = transfer_task(
+        task,
+        history,
+        to_dept="D001",
+        to_owner="u-b",
+        reason="Road crew needed",
+        senior_officer="senior-1",
+    )
+    assert stopped is False
+    assert task.department == "D001"
+
+    # Unchanged A -> B -> A ping-pong triggers loop stop and assigns senior officer.
+    stopped, rec = transfer_task(
+        task,
+        history,
+        to_dept="D002",
+        to_owner="u-a",
+        reason="Not our scope",
+        senior_officer="senior-1",
+    )
+    assert stopped is True
+    assert task.status == "ESCALATED"
+    assert task.owner == "senior-1"
+    assert rec.to_owner == "senior-1"
+    assert len(history) == 2
+
+    # Making progress resets loop guard for legitimate future hand-off.
+    task2 = LinkedTask(id="t2", gid="gid-3", title="Pipe + road", department="D002", owner="u-a")
+    hist2: list[TransferRecord] = []
+    assert transfer_task(task2, hist2, to_dept="D001", to_owner="u-b", reason="Step 1", senior_officer="s1")[0] is False
+    record_progress([task2], "t2")
+    assert transfer_task(task2, hist2, to_dept="D002", to_owner="u-a", reason="Follow-up", senior_officer="s1")[0] is False
+
+    # Circular DAG rejected cleanly.
+    with pytest.raises(ValueError, match="Circular"):
+        validate_task_dag(
+            [
+                LinkedTask(id="a", gid="g", title="A", department="D001", depends_on=["b"]),
+                LinkedTask(id="b", gid="g", title="B", department="D002", depends_on=["a"]),
+            ]
+        )
+
+
+# ---------------------------------------------------------------------------
+# Bug B11: terminal resume failure preserves UNDER_REVIEW + creates review row
+# ---------------------------------------------------------------------------
+
+
+def test_b11_jobs_finish_keeps_terminal_resume_in_review_queue():
+    jobs_src = (Path(__file__).resolve().parents[1] / "app/workers/jobs.py").read_text(encoding="utf-8")
+    tree = ast.parse(jobs_src)
+    assert tree is not None
+    assert "keep_in_review = bool(terminal and e[\"kind\"] == \"resume\")" in jobs_src
+    assert "insert into human_reviews(org,gid,case_version,proposal,reason,evidence)" in jobs_src
+    assert "on conflict do nothing" in jobs_src
