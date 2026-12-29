@@ -1,3 +1,4 @@
+import ssl
 from uuid import UUID
 
 import httpx
@@ -38,6 +39,7 @@ class Settings(BaseSettings):
     provider_concurrency: int = Field(2, ge=1, le=16)
     dispatch_url: str = "http://127.0.0.1:8000/mock-api/work-orders"
     dispatch_allowed_hosts: list[str] = []
+    dispatch_ca_file: str = ""
     category_threshold: float = Field(0.82, ge=0.5, le=1)
     crowd_threshold: int = Field(50, ge=1)
     duplicate_threshold: float = Field(0.85, ge=0.5, le=1)
@@ -70,6 +72,17 @@ class Settings(BaseSettings):
             )
         if url.userinfo or url.query or url.fragment:
             raise ValueError("DISPATCH_URL must not contain credentials, a query or a fragment")
+        return self
+
+    @model_validator(mode="after")
+    def readable_dispatch_ca(self):
+        if self.dispatch_ca_file:
+            try:
+                ssl.create_default_context(cafile=self.dispatch_ca_file)
+            except OSError:
+                raise ValueError(
+                    "DISPATCH_CA_FILE is not a readable PEM certificate file"
+                ) from None
         return self
 
 

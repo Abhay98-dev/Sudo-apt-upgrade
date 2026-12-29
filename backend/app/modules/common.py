@@ -3,13 +3,28 @@ import re
 
 from fastapi import HTTPException
 
-# "Minor" is only ignored when it describes a canal or road. If the wording could mean a
-# young person ("minor repairing", "minor road worker"), the case stays protected.
-MINOR = (
-    r"minor\b(?!\s+(?:canals?|irrigation|distributar(?:y|ies)|channels?|roads?|bridges?)\b"
-    r"(?!(?:[\s-]+(?!(?:near|at|by|for|of|to|behind|beside|outside)\b)\w+){0,2}?[\s-]+(?:workers?|labou?rers?|cleaners?|helpers?|drivers?|operators?"
-    r"|boys?|girls?|students?|victims?)\b))"
+# Any use of "minor" protects the case, unless it is followed by a canal, road or bridge and
+# then by known defect wording: "minor canal near Loha needs inspection", "minor road damage".
+# Everything else stays protected, so unfamiliar wording about a young person is never missed.
+WORKS = (
+    r"(?:(?:irrigation|distribution)\s+)?(?:canals?|distributar(?:y|ies)|roads?|bridge|channel"
+    r"|(?:bridges|channels)(?=\s+(?:are|were|have|need)\b))"
 )
+PLACE = r"(?:\s+(?:near|at|in|on|along|behind|beside|outside)(?:\s+[^\s.,;:!?]+){1,4}?)?"
+DEFECT = (
+    r"(?:block(?:ed|age)|leak(?:s|ing|age)?|damaged?|crack(?:s|ed)?|dry|broken|chok(?:ed|ing)"
+    r"|clogged|silted|overflow(?:s|ing)?|collapsed?|eroded|erosion|breach(?:ed)?|flooded"
+    r"|waterlogged|potholes?)"
+)
+STATE = (
+    r"(?:is|are|was|were|has|have|needs?)\s+"
+    r"(?:(?:been|being|a|an|many|not|badly|completely|partly|fully|urgent)\s+){0,2}"
+    rf"(?:{DEFECT}|inspection|repairs?|cleaning|desilting|maintenance)\b"
+)
+# Without a verb, the defect must end the phrase: "minor road damage inspector" is a person.
+NOTED = rf"{DEFECT}(?=\s*(?:[.,;:!?।]|$)|\s+(?:near|at|in|on|along|behind|beside|outside|since)\b)"
+PAIR = rf"{WORKS}(?:\s+and\s+(?:minor\s+)?{WORKS})?"
+MINOR = rf"minor\b(?!\s+{PAIR}{PLACE}\s+(?:{STATE}|{NOTED}))"
 
 
 def sensitive(value):
