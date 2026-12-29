@@ -119,6 +119,17 @@ def dispatch(event):
             g = s.one(
                 "select * from grievances where org=:o and id=:i", o=event["org"], i=event["gid"]
             )
+            from app.catalog import rules
+            from app.modules.policy import for_case
+
+            m = rules(s, g["org"]).get(g["category"])
+            if m:
+                live = for_case(m, g)
+                check(
+                    data.department == live["department_id"] and data.channel == live["channel"],
+                    "Suppressed obsolete department dispatch",
+                    409,
+                )
             if g["restricted"] or g["identity_hidden"]:
                 trace["result"] = "suppressed"
                 check(False, "Suppressed restricted dispatch", 403)

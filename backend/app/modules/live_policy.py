@@ -1,5 +1,6 @@
 """Apply policy under the organization master lock. No model or network calls."""
 
+import csv
 import json
 from uuid import UUID
 
@@ -222,10 +223,19 @@ class Activation(Input):
 def activate(s: DB, user: User, body: Activation):
     user.require("admin")
     check_member(s, user)
+    check(
+        s.one(
+            "select has_table_privilege('catalogs', 'INSERT') and has_table_privilege('catalogs', 'UPDATE') ok"
+        )["ok"],
+        "Policy activation requires the catalog operator CLI on this installation",
+        403,
+    )
     try:
         snapshot = read(ROOT.parent / "policy" / body.version)
         changed = install(s, user.org, snapshot)
-    except ValueError as exc:
+    except OSError:
+        raise HTTPException(503, "Policy files unavailable. Check the datasets mount.") from None
+    except (ValueError, csv.Error) as exc:
         raise HTTPException(422, str(exc)) from None
     if changed:
         audit(s, user.org, None, "policy.activated", user.uid, revision=snapshot[0])

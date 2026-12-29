@@ -123,7 +123,7 @@ def test_policy_validation():
     assert len(p["missing"]) == 3 and p["escalation_hours"] == [12, 6]
 
 
-def test_overdue_assignment_transfer(master):  # noqa: F811
+def test_overdue_assignment_transfer(master, monkeypatch):  # noqa: F811
     from test_cases import act
 
     from app.modules.registry import Roster, roster
@@ -155,7 +155,16 @@ def test_overdue_assignment_transfer(master):  # noqa: F811
         assert s.one("select count(*) n from outbox_events where kind='department'")["n"] == 1
         assert s.one("select count(*) n from historical_cases")["n"] == before
         assert s.one("select count(*) n from policy_changes")["n"] == 1
+        event = s.one("select * from outbox_events where kind='department'")
     assert master("WATER").get(base + "/" + g["id"]).status_code == 404
+    from fastapi import HTTPException
+
+    from app.modules import dispatch
+
+    monkeypatch.setattr(settings, "mock_token", "x" * 32)
+    monkeypatch.setattr(dispatch, "department_client", lambda: pytest.fail("Obsolete webhook"))
+    with pytest.raises(HTTPException, match="obsolete department"):
+        dispatch.dispatch(event)
 
 
 def test_protection_update(master):  # noqa: F811
