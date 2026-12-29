@@ -48,10 +48,13 @@ def schedule(s, g, kind, level=None):
         or m["version"] != g["policy_version"]
     ):
         return
+    from app.modules.policy import for_case
+
+    live = for_case(m, g)
     payload = Delivery(
         trace=g["trace_id"],
-        channel=m["channel"],
-        department=m["responsible_department_id"],
+        channel=live["channel"],
+        department=live["department_id"],
         kind=kind,
     )
     # Share delivery across linked citizens, but keep each inbox and timeline independent.

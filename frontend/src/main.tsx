@@ -22,6 +22,7 @@ import {
   Plus,
   ShieldCheck,
   ChartColumn,
+  BookOpen,
   ClipboardCheck,
   LockKeyhole,
 } from "lucide-react";
@@ -31,6 +32,7 @@ import City from "./components/City";
 const Intake = lazy(() => import("./pages/Intake"));
 import { Queue, CaseView, InboxPage, Reviews } from "./pages/Cases";
 const Admin = lazy(() => import("./pages/Admin"));
+const Policies = lazy(() => import("./pages/Policies"));
 import "./i18n";
 import "@fontsource-variable/manrope";
 import "leaflet/dist/leaflet.css";
@@ -242,10 +244,16 @@ function Portal({ email }: { email?: string }) {
             </NavLink>
           )}
           {me.role === "admin" && (
-            <NavLink to="/admin">
-              <ChartColumn />
-              {t("Administration")}
-            </NavLink>
+            <>
+              <NavLink to="/admin">
+                <ChartColumn />
+                {t("Administration")}
+              </NavLink>
+              <NavLink to="/policies">
+                <BookOpen />
+                {t("Live policies")}
+              </NavLink>
+            </>
           )}
           <NavLink
             to="/notifications"
@@ -269,7 +277,10 @@ function Portal({ email }: { email?: string }) {
                 <Route path="/reviews" element={<Reviews />} />
               )}
               {me.role === "admin" && (
-                <Route path="/admin" element={<Admin />} />
+                <>
+                  <Route path="/admin" element={<Admin />} />
+                  <Route path="/policies" element={<Policies />} />
+                </>
               )}
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>

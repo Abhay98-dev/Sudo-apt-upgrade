@@ -4,7 +4,7 @@ from app.core.config import settings
 from app.modules.cases import transition
 from app.modules.common import audit, check, lock, read_master
 from app.modules.priority import LEVELS, floor
-from app.modules.registry import rule
+from app.modules.registry import effective
 from app.modules.sla import estimate
 
 
@@ -99,6 +99,8 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
     s.run("select pg_advisory_xact_lock_shared(hashtextextended(:key,0))", key=f"roles:{o}")
     read_master(s, o)
     catalog = rules(s, o)
+    deadline = None
+    check(not g["policy_pending"], "Missing policy details")
     if catalog:
         m = catalog.get(route.category)
         check(m and m["version"] == route.policy_version, "Master changed")
@@ -109,6 +111,11 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
             or (actor and actor.role == "reviewer"),
             "Reviewer required",
         )
+        from app.modules.policy import for_case
+
+        live = for_case(m, g)
+        check(not live["missing"], "Missing policy details")
+        deadline = live["due"]
         if m["identity_hiding"] or m["sensitive"]:
             check(
                 actor and actor.role == "reviewer" and actor.restricted,
@@ -160,7 +167,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
                 "Historical support changed",
             )
     lock(s, f"{o}:{route.category}")
-    p = rule(s, o, route.category, True)
+    p = effective(s, o, route.category, g, True)
     check(
         p and p["enabled"] and p["active"] and p["version"] == route.policy_version,
         "Policy changed",
@@ -279,7 +286,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
     )
     s.run(
         """update grievances set incident=:k,officer=:u,category=:c,priority=:p,policy_version=:v,estimate=cast(:forecast as jsonb),
-    scanned=null,due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
+    effective_department=:dept,scanned=null,due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
     from sla_rules r where grievances.org=:o and grievances.id=:i and r.org=:o and r.category=:c and r.priority=:p and r.version=:v""",
         o=o,
         i=i,
@@ -289,7 +296,8 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
         p=shared["priority"] if shared else route.priority,
         v=p["version"],
         forecast=json.dumps(forecast),
-        due=shared["due"] if shared else None,
+        dept=p["department"],
+        due=deadline or (shared["due"] if shared else None),
     )
     audit(
         s,
@@ -317,10 +325,27 @@ def progress(s, g, actor, body):
     o, i, k = g["org"], g["id"], g["incident"]
     if resolving:
         check(body.note, "Resolution evidence required", 422)
+        from app.catalog import rules
+
+        m = rules(s, o).get(g["category"])
+        paired = m and m.get("evidence_mode") == "before_after"
+        if paired:
+            check(
+                body.evidence
+                and s.one(
+                    """select 1 from attachments where org=:o and gid=:i and owner_id=:u
+            and verified and mime like 'image/%'""",
+                    o=o,
+                    i=i,
+                    u=g["citizen"],
+                ),
+                "Before and after photos required",
+                422,
+            )
         if body.evidence:
             check(
                 s.one(
-                    """update attachments set gid=:i where org=:o and owner_id=:u and id=:a and verified and gid is null returning id""",
+                    """update attachments set gid=:i where org=:o and owner_id=:u and id=:a and verified and gid is null and mime like 'image/%' returning id""",
                     o=o,
                     i=i,
                     u=actor.uid,

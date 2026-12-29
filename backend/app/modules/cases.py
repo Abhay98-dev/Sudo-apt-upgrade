@@ -143,7 +143,16 @@ def submit(s, user, body, key, draft=None):
             check(body.transcript_confirmed, "Confirm the transcript", 422)
     s.run("insert into idempotency_keys values(:o,:u,:key,:h,:i)", o=o, u=u, key=key, h=h, i=i)
     history(s, g, u)
-    if settings.ai_enabled:
+    if analysis.get("category"):
+        from app.catalog import rules
+        from app.modules.live_policy import bind
+
+        m = rules(s, o)[analysis["category"]]
+        if m:
+            fields = {f["field_id"] for f in m.get("questions", [])}
+            check(body.policy_answers.keys() <= fields, "Unexpected policy answer", 422)
+            g = bind(s, g, m, body.policy_answers)
+    if settings.ai_enabled and not g["policy_pending"]:
         emit(s, o, i, "analyze", version=1)
     s.commit()
     return project(g, user)
@@ -211,6 +220,16 @@ def detail(s, user, gid):
     if user.role == "citizen" and (suggestion := service_correction(s, g)):
         analysis, title = suggestion
         data["service_correction"] = {"code": analysis.category, "title": title}
+    from app.catalog import rules
+    from app.modules.live_policy import public_policy
+    from app.modules.policy import for_case
+
+    if g["category"]:
+        m = rules(s, user.org).get(g["category"])
+        if m and m["version"] == g["policy_version"]:
+            data["policy"] = public_policy(for_case(m, g))
+            if user.role != "citizen" and not g["identity_hidden"]:
+                data["policy"]["answers"] = g["policy_answers"]
     data["history"] = history_page(s, user, g, 0)
     if user.role != "citizen" and g["identity_hidden"]:
         data.update(location=None, attachments=[], audit=[])
@@ -286,6 +305,7 @@ def change(s, user, gid, body):
     from app.modules.common import check_member
 
     check_member(s, user)
+    read_master(s, user.org)
     from app.modules.routing import assign, progress, unlink
 
     if body.action == "confirm_service":
@@ -313,6 +333,7 @@ def change(s, user, gid, body):
     o, u = user.org, user.uid
     a, n = body.action, body.note
     check(g["version"] == body.version, "Refresh this case")
+    check(not g["policy_pending"], "Complete the outstanding policy questions")
     st = g["status"]
     manual = "MANUAL_REQUIRED"
     if a in ("assign", "clarify", "retry", "unlink"):

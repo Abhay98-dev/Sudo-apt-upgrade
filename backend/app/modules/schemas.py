@@ -25,6 +25,7 @@ class Submit(Input):
     sensitive: bool = False
     asset: str | None = Field(None, max_length=80)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=4)
+    policy_answers: dict = Field(default_factory=dict, max_length=32)
     transcript_confirmed: bool = False
 
 
@@ -109,6 +110,7 @@ class Receipt(Summary):
 
 
 class Detail(Receipt):
+    policy: dict | None = None
     service_correction: dict | None = None
     work: dict | None = None
     location: dict | None

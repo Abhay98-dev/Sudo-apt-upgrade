@@ -310,6 +310,7 @@ class ActionExecution:
         if (
             not rule
             or not rule["auto_resolution_allowed"]
+            or rule.get("evidence_mode") in ("before_after", "officer_note")
             or rule["sensitive"]
             or rule["identity_hiding"]
             or g["restricted"]

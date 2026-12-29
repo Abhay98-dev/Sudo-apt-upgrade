@@ -4,6 +4,29 @@ from app.modules.common import lock
 from app.modules.schemas import Policy, Roster
 
 
+def effective(s, org, category, g, lock=False):
+    p = rule(s, org, category, lock)
+    if not p or not g or not g["intake"]:
+        return p
+    from app.catalog import rules
+    from app.modules.policy import for_case
+
+    m = rules(s, org).get(category)
+    if not m:
+        return p
+    live = for_case(m, g)
+    department = s.one(
+        "select enabled from departments where org=:o and name=:d", o=org, d=live["department"]
+    )
+    return dict(
+        p,
+        department=live["department"],
+        enabled=bool(department and department["enabled"]),
+        review=p["review"] or live["require_review"],
+        hours=live["sla_days"] * 24,
+    )
+
+
 def rule(s, org, category, lock=False):
     return s.one(
         """select p.*,d.enabled from policy_rules p join departments d on p.org=d.org and p.department=d.name

@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.core.database import db, engine
 from app.modules.api import router
 from app.modules.dispatch import router as dispatch
+from app.modules.live_policy import router as policy
 from app.modules.media import router as media
 from app.modules.operations import router as operations
 from app.modules.reviews import router as reviews
@@ -165,6 +166,7 @@ def ready():
 
 
 app.include_router(router)
+app.include_router(policy)
 app.include_router(intake)
 app.include_router(dispatch)
 app.include_router(reviews)

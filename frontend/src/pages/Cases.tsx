@@ -1,3 +1,4 @@
+import { PolicyDetails } from "../components/PolicyDetails";
 import { Timeline, Technical, ReportBody } from "../components/CaseParts";
 import {
   EmptyState,
@@ -663,7 +664,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     staff &&
     (!g.restricted || me.role === "reviewer") &&
     (["SUBMITTED", "TRIAGE", "REOPENED"].includes(st) || !!review);
-  const registry = useData<Registry>("departments", assigning);
+  const registry = useData<Registry>("departments?gid=" + g.id, assigning);
   const [category, select] = useState(
       review?.proposal?.category || g.extracted?.category || "",
     ),
@@ -753,6 +754,8 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   }
   const chooseDuplicate =
     !!review?.evidence.candidates?.length && !review.proposal?.incident;
+  if (g.status === "AWAITING_CLARIFICATION" && g.policy?.missing.length)
+    return null;
   if (me.role === "citizen" && g.service_correction)
     return (
       <section className="panel stack">
@@ -1011,7 +1014,7 @@ export function CaseView({ me }: { me: Actor }) {
   const g = request.data;
   const catalog = useCatalog();
   const staff = me.role === "admin" || me.role === "reviewer";
-  const registry = useData<Registry>("departments", staff);
+  const registry = useData<Registry>("departments?gid=" + id, staff);
   const reviews = useData<Review[]>(
     "reviews?gid=" + id,
     me.role === "reviewer" && g?.status === "UNDER_REVIEW",
@@ -1070,6 +1073,7 @@ export function CaseView({ me }: { me: Actor }) {
       <div className="case-grid">
         <div className="stack">
           <ReportBody g={g} />
+          <PolicyDetails key={g.version} g={g} citizen={citizen} />
           <Timeline history={g.history} />
           {!citizen && <Technical g={g} review={review} />}
         </div>

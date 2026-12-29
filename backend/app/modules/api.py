@@ -102,7 +102,7 @@ def incident(s: DB, user: User, iid: UUID):
 
 
 @router.get("/departments")
-def registry_data(s: DB, user: User):
+def registry_data(s: DB, user: User, gid: UUID | None = None):
     user.require("admin", "reviewer")
     from app.catalog import rules
 
@@ -127,6 +127,17 @@ def registry_data(s: DB, user: User):
             for p in result["policies"]
             if p["category"] in master
         ]
+    if gid and master:
+        g = cases.get(s, user, gid)
+        from app.modules.policy import for_case
+
+        for p in result["policies"]:
+            live = for_case(master[p["category"]], g)
+            p.update(
+                department=live["department"],
+                hours=live["sla_days"] * 24,
+                review=live["require_review"],
+            )
     return result
 
 

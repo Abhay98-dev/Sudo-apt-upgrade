@@ -103,7 +103,7 @@ def analytics(s: DB, user: User, category: str = ""):
             """with staff as (
         select department,sum(capacity) filter(where available) capacity from officer_profiles
         join organization_memberships using(org,uid) where org=:o and active and role='officer' and not restricted group by department)
-        select p.department, count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as reports,
+        select coalesce(g.effective_department,p.department) department, count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as reports,
         count(distinct coalesce(g.incident,g.id)) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as jobs,
         count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS') and g.due<now()) as overdue,
         count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS') and g.estimate->>'risk'='high') as high_risk,
@@ -111,8 +111,8 @@ def analytics(s: DB, user: User, category: str = ""):
         round(100*avg((g.resolved>g.due)::int) filter(where g.resolved is not null and g.due is not null),1) as breach_percent,
         coalesce(max(staff.capacity),0) as capacity
         from grievances g join policy_rules p on g.org=p.org and g.category=p.category and g.policy_version=p.version
-        left join staff on staff.department=p.department where g.org=:o and not g.restricted and (:c='' or g.category=:c)
-        group by p.department order by overdue desc,jobs desc limit 100""",
+        left join staff on staff.department=coalesce(g.effective_department,p.department) where g.org=:o and not g.restricted and (:c='' or g.category=:c)
+        group by coalesce(g.effective_department,p.department) order by overdue desc,jobs desc limit 100""",
             o=user.org,
             c=category,
         ),
