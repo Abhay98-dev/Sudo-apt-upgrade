@@ -394,8 +394,13 @@ def change(s, user, gid, body):
                 category=updated.category,
                 revision=updated.revision,
             )
-            g = transition(s, g, "TRIAGE", "QUEUED", u)
-            emit(s, o, gid, "analyze", version=g["version"])
+            from app.catalog import rules
+            from app.modules.live_policy import bind
+
+            g = bind(s, get(s, user, gid), rules(s, o)[updated.category], {})
+            if not g["policy_pending"]:
+                g = transition(s, g, "TRIAGE", "QUEUED", u)
+                emit(s, o, gid, "analyze", version=g["version"])
         elif a == "reply":
             check(st == "AWAITING_CLARIFICATION" and n)
             s.run(
