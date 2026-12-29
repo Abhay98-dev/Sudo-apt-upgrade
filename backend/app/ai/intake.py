@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from langgraph.graph import END, START, StateGraph
 from pydantic import Field
 
-from app.ai import providers
+from app.ai import guard, providers
 from app.ai.classification import examples_for, rank, suggest
 from app.ai.telemetry import span
 from app.catalog import rules
@@ -85,7 +85,13 @@ def clean(text):
 
     recognizer = PatternRecognizer(
         supported_entity="INDIAN_ID",
-        patterns=[Pattern("ID", r"(?i)\b(?:[a-z]{5}\d{4}[a-z]|\d{4}[- ]?\d{4}[- ]?\d{4})\b", 0.9)],
+        patterns=[
+            Pattern(
+                "ID",
+                r"(?i)\b(?:[a-z]{5}\d{4}[a-z]|(?<!GRV-)(?<!GRV-\d{4}-)\d{4}[- ]?\d{4}[- ]?\d{4})\b",
+                0.9,
+            )
+        ],
     )
     for r in sorted(recognizer.analyze(text, entities=["INDIAN_ID"]), key=lambda x: -x.start):
         text = text[: r.start] + "[private]" + text[r.end :]
@@ -340,7 +346,9 @@ def confirm(s: DB, user: User, i: UUID, body: Confirmation):
     check(r, "Unknown draft", 404)
     check(r["version"] == body.version, "Draft changed")
     if r["gid"]:
-        return cases.project(cases.get(s, user, r["gid"]), user)
+        g = cases.get(s, user, r["gid"])
+        note_orders(s, user, r)
+        return cases.project(g, user)
     read_master(s, user.org)
     d = r["analysis"]
     if d["category"]:
@@ -348,4 +356,13 @@ def confirm(s: DB, user: User, i: UUID, body: Confirmation):
             rules(s, user.org).get(d["category"], {}).get("revision") == d["revision"],
             "Master changed",
         )
-    return cases.submit(s, user, Submit.model_validate(r["body"]), str(i), draft=r)
+    g = cases.submit(s, user, Submit.model_validate(r["body"]), str(i), draft=r)
+    note_orders(s, user, dict(r, gid=g["id"]))
+    return g
+
+
+def note_orders(s, user, r):
+    """Logs an order found in the report. A retry of the confirmation adds nothing new."""
+    if kinds := guard.injection(r["body"]["text"]):
+        guard.note(s, user.org, r["gid"], kinds, "complaint")
+        s.commit()

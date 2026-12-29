@@ -27,6 +27,14 @@ Use an isolated development project. Remove synthetic submissions, audio, identi
 - Shared Redis limits model requests per minute and concurrent in-flight calls. If it is unavailable, hosted provider attempts fail closed. Submission and manual handling remain available. No contact address from the supplied CSVs was used.
 - Reopened cases detach from resolved incidents and increment the input revision. A previous answer cannot automatically resolve the dispute. Automatic physical resolution is unsupported. Protect the independent writer that provisions trusted answers and keep the category allowlist empty until approved.
 
+### Instructions inside reports · 30 December 2026
+
+- Text that tries to direct the system (override the rules, reveal prompts, change a status, grant access or disclose data) is detected locally by `backend/app/ai/guard.py`, with no provider call. The report continues as an ordinary complaint. The order is left out of the text used for analysis, and an `instruction.ignored` audit entry records only the kind of order, never the citizen's words.
+- Detection is a second layer. Permissions do not depend on it: roles, active policy and signed-in users decide every action, and report text has no authority over any of them.
+- Official and learned rows that contain such orders are withheld from retrieval evidence and noted on the case.
+- Masking before AI use now covers introduced or titled names and addresses in English, Hindi, Marathi and Hinglish. Ticket numbers and dates stay readable. The stored original is unchanged. A name written with no introduction or title can still be missed, so masking is not proof of complete redaction.
+- With AI off, a report posted straight to `/grievances` is not checked by the worker, so no entry is written. The confirmed-draft path always checks.
+
 ### Handoff controls
 
 The combined launcher generates an ephemeral mock token if the operator supplied none. It exports this after launching the frontend. Restarting the launcher rotates an ephemeral credential. Use a separate fixed backend-only secret when running processes separately. Notifications store only fixed template copy in the simulated email and WhatsApp fields and omit the external previews for protected cases. No real recipient is needed.

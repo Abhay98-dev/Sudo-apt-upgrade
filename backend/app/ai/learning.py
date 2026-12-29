@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 from app.ai import providers
+from app.ai.guard import injection
 from app.ai.telemetry import span
 from app.core.database import db, settings
 from app.modules.common import audit, emit, read_master, sensitive
@@ -80,7 +81,10 @@ def eligible(s, org, gid):
     )
     if not row or row.data["sensitive"] or row.data["identity_hiding"]:
         return None
-    if any(sensitive(t or "") for t in (row.original_text, row.resolution, row.feedback)):
+    if any(
+        sensitive(t or "") or injection(t)
+        for t in (row.original_text, row.resolution, row.feedback)
+    ):
         return None
     label = row.data["category"] + " / " + row.data["subcategory"]
     detail = tags(row.original_text, ISSUES)

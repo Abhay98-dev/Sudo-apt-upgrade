@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.ai.guard import screen
 from app.ai.providers import embed, space
 from app.core.database import db, settings
 from app.modules.common import mask, sensitive
@@ -22,7 +23,7 @@ class Historical(BaseModel):
 def search(s, org, category, v):
     args = {"o": org, "c": category, "v": str(v), "m": space()}
     cases = s.rows(
-        """select h.id,h.hours,h.source,h.outcome,1-(embedding <=> cast(:v as vector)) similarity
+        """select h.id,h.hours,h.source,h.outcome,h.description,1-(embedding <=> cast(:v as vector)) similarity
     from historical_cases h join historical_case_embeddings using(org,id) where org=:o and category=:c and model=:m
     order by embedding <=> cast(:v as vector) limit 5""",
         **args,
@@ -33,17 +34,24 @@ def search(s, org, category, v):
     order by embedding <=> cast(:v as vector) limit 3""",
         **args,
     )
-    return {
-        "history": [dict(r, id=str(r["id"])) for r in cases],
-        "references": [dict(r) for r in policies],
-    }
+    history, held = screen([dict(r, id=str(r["id"])) for r in cases], "description", "outcome")
+    for r in history:
+        r.pop("description")
+    named = [dict(r, id=f"{category} policy section {r['section']}") for r in policies]
+    references, held_rules = screen(named, "content")
+    for r in references:
+        r.pop("id")
+    return {"history": history, "references": references, "withheld": held + held_rules}
 
 
 def ingest(path, with_vectors):
     org = settings.org_id
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         h = Historical.model_validate_json(line)
-        if sensitive(h.description + h.outcome):
+        if (
+            sensitive(h.description + h.outcome)
+            or screen([h.model_dump()], "description", "outcome")[1]
+        ):
             continue
         with db.begin() as s:
             policy = s.one(
