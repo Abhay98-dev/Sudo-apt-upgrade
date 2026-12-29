@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { api, cache, type Detail } from "../services/api";
+import { api, cache, upload, type Detail } from "../services/api";
 import { department } from "../services/format";
 import { Button } from "./ui/button";
 
@@ -19,6 +19,7 @@ export type Policy = {
   required_fields: Field[];
   require_review: boolean;
   protected: boolean;
+  needs_photo?: boolean;
   evidence_mode: string;
   escalation_hours: number[];
   answers?: Record<string, string | number | boolean>;
@@ -86,6 +87,24 @@ export function PolicyDetails({ g, citizen }: { g: Detail; citizen: boolean }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   if (!p || p.generation === 1) return null;
+  async function addPhoto(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const file = new FormData(e.currentTarget).get("before");
+    if (busy || !(file instanceof File) || !file.size) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("grievances/" + g.id + "/before-photo", {
+        version: g.version,
+        attachment: await upload(file),
+      });
+      await cache.invalidateQueries();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!p || busy) return;
@@ -119,6 +138,21 @@ export function PolicyDetails({ g, citizen }: { g: Detail; citizen: boolean }) {
           )}
         </p>
       )}
+      {citizen && p.needs_photo && (
+        <form className="stack" onSubmit={addPhoto}>
+          <label className="stack">
+            {t("Before photo")}
+            <input
+              required
+              name="before"
+              type="file"
+              accept="image/png,image/jpeg"
+            />
+          </label>
+          <Button disabled={busy}>{t("Add before photo")}</Button>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
       {!citizen &&
         p.required_fields.map((q) => (
           <p key={q.field_id}>
@@ -130,7 +164,6 @@ export function PolicyDetails({ g, citizen }: { g: Detail; citizen: boolean }) {
         p.missing.length > 0 && (
           <form className="stack" onSubmit={save}>
             <Questions fields={p.missing} />
-            {error && <p role="alert">{error}</p>}
             <Button disabled={busy}>{t("Send answers")}</Button>
           </form>
         )}

@@ -209,6 +209,10 @@ def execute(s, event, state):
                     bool(actor),
                     approving=bool(actor and review["decision"] == "approve"),
                 )
+            if s.one("select policy_pending from grievances where org=:o and id=:i", o=o, i=i)[
+                "policy_pending"
+            ]:
+                return "clarification"
             audit(s, o, i, "executed", evidence=evidence)
             return "assigned"
         except HTTPException as exc:

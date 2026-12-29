@@ -228,6 +228,10 @@ def detail(s, user, gid):
         m = rules(s, user.org).get(g["category"])
         if m and m["version"] == g["policy_version"]:
             data["policy"] = public_policy(for_case(m, g))
+            if user.role == "citizen" and m.get("evidence_mode") == "before_after":
+                from app.modules.live_policy import needs_photo
+
+                data["policy"]["needs_photo"] = needs_photo(s, g)
             if user.role != "citizen" and not g["identity_hidden"]:
                 data["policy"]["answers"] = g["policy_answers"]
     data["history"] = history_page(s, user, g, 0)

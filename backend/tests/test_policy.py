@@ -175,3 +175,38 @@ def test_protection_update(master):  # noqa: F811
     assert master("admin").get(path).status_code == 404
     assert "The service has stopped" not in master("reviewer").get(path).text
     assert master().get(path).json()["original_text"] == "The service has stopped"
+
+
+def test_moved_history_and_missing_photo(master):  # noqa: F811
+    from uuid import uuid4
+
+    from app.ai.agents import CaseMemory, Context
+
+    g = confirm(master(), draft(master(), "C001", "Potholes / damaged roads")).json()
+    activate(master, 2)
+    activate(master, 3)
+    path = base + "/" + g["id"]
+    case = master().get(path).json()
+    assert case["policy"]["needs_photo"]
+    aid = (
+        master().post("/api/v1/uploads/sign", json={"mime": "image/png", "size": 456}).json()["id"]
+    )
+    payload = {"version": case["version"], "attachment": aid}
+    assert master().post(path + "/before-photo", json=payload).status_code == 422
+    with db.begin() as s:
+        s.run("update attachments set verified=true where id=:id", id=aid)
+        sample = s.one("select description from historical_cases where category='C001' limit 1")
+        context = Context(
+            org=settings.org_id,
+            gid=g["id"],
+            trace=uuid4(),
+            category="C001",
+            summary=sample["description"],
+        )
+        assert CaseMemory().run(s, context, True).history
+        assert not s.one("""select 1 from precedents p join catalogs using(org,revision)
+        join master m on m.org=p.org and m.revision=p.revision and m.code=p.category
+        where active and p.case_id is not null and ((m.data->>'sensitive')::boolean or (m.data->>'identity_hiding')::boolean)""")
+    assert master().post(path + "/before-photo", json=payload).is_success
+    assert master().post(path + "/before-photo", json=payload).status_code == 409
+    assert not master().get(path).json()["policy"]["needs_photo"]

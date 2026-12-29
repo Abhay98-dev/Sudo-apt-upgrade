@@ -138,7 +138,11 @@ def install(s, o, snapshot):
         # Preserve the original reference and department. Never re-ingest or re-embed V1.
         s.run(
             """insert into precedents(org,revision,ref,category,data,case_id)
-            select org,:rev,ref,category,data,case_id from precedents where org=:o and revision=:prev""",
+            select p.org,:rev,p.ref,p.category,p.data,
+                case when (m.data->>'sensitive')::boolean or (m.data->>'identity_hiding')::boolean
+                then null else p.case_id end
+            from precedents p join master m on m.org=p.org and m.code=p.category and m.revision=:rev
+            where p.org=:o and p.revision=:prev""",
             o=o,
             rev=rev,
             prev=previous["revision"],
