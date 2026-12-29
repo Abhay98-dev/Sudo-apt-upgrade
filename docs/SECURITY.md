@@ -32,7 +32,7 @@ Use an isolated development project. Remove synthetic submissions, audio, identi
 - Text that tries to direct the system (override the rules, reveal prompts, change a status, grant access or disclose data) is detected locally by `backend/app/ai/guard.py`, with no provider call. The report continues as an ordinary complaint. The order is left out of the text used for analysis, and an `instruction.ignored` audit entry records only the kind of order, never the citizen's words.
 - Detection is a second layer. Permissions do not depend on it: roles, active policy and signed-in users decide every action, and report text has no authority over any of them.
 - Official and learned rows that contain such orders are withheld from retrieval evidence and noted on the case.
-- Masking before AI use now covers introduced or titled names and addresses in English, Hindi, Marathi and Hinglish. Ticket numbers and dates stay readable. The stored original is unchanged. A name written with no introduction or title can still be missed, so masking is not proof of complete redaction.
+- Masking before AI use now covers introduced or titled names and addresses in English, Hindi, Marathi and Hinglish. Ticket numbers and dates stay readable. The stored original is unchanged. After an introduction such as "my name is", the name is hidden in any script. A name written with no introduction or title can still be missed, so masking is not proof of complete redaction.
 - With AI off, a report posted straight to `/grievances` is not checked by the worker, so no entry is written. The confirmed-draft path always checks.
 
 ### Handoff controls

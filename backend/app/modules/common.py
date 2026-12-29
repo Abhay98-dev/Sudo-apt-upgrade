@@ -66,12 +66,44 @@ CLOSE = r"(?![\w\u0900-\u0963\u0966-\u097F])"
 STOP = (
     r"(?:and|but|or|is|am|are|was|has|have|from|of|in|at|on|near|living|staying|residing|i|we|my|our"
     r"|the|a|an|there|this|not|no|water|road|street|speaking|calling|here|please|since|complain\w*"
-    r"|hai|hain|hoon|hu|hun|ahe|aahe|aur|ani|aani|mera|mere|meri|maze|majhe|maza|majha|bol\w*|se|ke|ki|ka"
-    r"|sach|jhooth|jhuth|khara|khare|सच|झूठ|खरं|खरे|खोटं|है|हैं|हूँ|हूं|और|से|मेरा|मेरे|मेरी|यहाँ|यहां|आहे|आहेत|आणि|व|माझे|माझा|माझी|माझ्या|येथे|इथे|बोल\S*|पानी|पाणी)"
+    r"|hai|hain|hoon|hu|hun|ahe|aahe|aur|ani|aani|mera|mere|meri|maze|majhe|mazhe|maza|majha|mazha|se|ke|ki|ka"
+    r"|bol(?:raha|rahi|rahe|toy|tey|at|ta|ti|te)?|बोल(?:त|ता|ती|ते|तोय|तेय)?"
+    r"|है|हैं|हूँ|हूं|और|से|मेरा|मेरे|मेरी|यहाँ|यहां|आहे|आहेत|आणि|व|माझे|माझं|माझा|माझी|माझ्या|येथे|इथे|पानी|पाणी"
+    # Labels of the next detail. Taking one as a name would leave its value in view.
+    r"|address|pata|patta|permanent|residential|postal|home|house|flat|plot|door|room|quarter|ghar|makan"
+    r"|h\.?no|phone|mobile|contact|email|e-mail|case|ticket|regards|yours"
+    r"|पता|पत्ता|घर|मकान|फ्लॅट|फ्लैट|प्लॉट|खोली|फोन|फ़ोन|मोबाइल|मोबाईल)"
 )
-NAME = rf"(?!{STOP}{CLOSE}){LETTER}(?:{LETTER}|['.\u2019-](?={LETTER}))*\.?"
+INITIAL = rf"(?-i:[A-HJ-Z]|I(?=\.|[ \t]+[A-Z])){CLOSE}\.?"
+WHOLE = rf"(?!{STOP}{CLOSE}){LETTER}(?:{LETTER}|['.\u2019-](?={LETTER}))*\.?"
+NAME = rf"(?:(?:{INITIAL}[ \t]*){{0,3}}{WHOLE}|{INITIAL})"
 NAMES = rf"{NAME}(?:[ \t]+{NAME}){{0,2}}"
-SAID = r"\s*(?:is|hai|ahe|aahe|है|आहे)?\s*[:=-]?\s*"
+# Runs of spaces are taken once and never retried (*+), or a long run takes minutes to check.
+SAID = rf"\s*+(?:(?:is|hai|ahe|aahe|है|आहे){CLOSE})?+\s*+[:=-]?+\s*+"
+
+# After "my name is" the next words are a name in any script or letter case, so only a clear
+# end stops it: punctuation, a digit, a word from STOP, or five words.
+SPACE = r"[^\S\n]"
+PLAIN = r"""[^\s.,;:!?\u0964\u0965\u060C\u06D4"\u201C\u201D()\[\]{}<>|/\\&*#@=+_\u2026\u2013\u2014'\u2018\u2019-]"""
+WORD = rf"(?!\d){PLAIN}(?:{PLAIN}|['\u2019-](?={PLAIN}))*+(?!@)"
+# A full stop ends the name, except after an initial or a short title: "A. R. Khan", "Md. Khan".
+SHORT = (
+    r"(?:[A-Za-z]|mohd|md|sk|ch|dr|mrs?|ms|smt|shri|sri|sh|kum|adv|prof|er|capt|col|maj|[\u0904-\u0939]"
+    r"|ए|बी|सी|डी|ई|एफ|जी|एच|आई|आय|जे|के|एल|एम|एन|ओ|पी|क्यू|आर|एस|टी|यू|वी|व्ही|डब्ल्यू|एक्स|वाय|वाई"
+    r"|झेड|जेड|डॉ|श्री|श्रीमती|सौ|कु|मो|मोहम्मद|प्रा|ॲड|अ‍ॅड|एड)"
+)
+KIN = r"(?:[sdwc]/o|(?:son|daughter|wife|widow|husband) of)"
+# "a" can be an initial. "I" is one only before a full stop or another capital.
+LATER = rf"(?!(?!a{CLOSE}|(?-i:I)(?:\.|{SPACE}+(?-i:[A-Z]))|व\.|के\.){STOP}{CLOSE}|{KIN}{CLOSE})"
+FIRST = rf"(?!(?:not|no|in|on|at|from|the|there|this|and|but|or|has|was|are|nahi|nahin|aur|नहीं|नाही|और|आणि){CLOSE})"
+DOTTED = rf"{SHORT}\.{SPACE}*+(?={LATER}{WORD})"
+PART = rf"(?:{DOTTED}){{0,4}}+(?:{SHORT}\.|{WORD}|\({WORD}\))"
+QUOTE = r"""["'\u2018\u2019\u201C\u201D]"""
+FULL = rf"{PART}(?:{QUOTE}{{0,2}}{SPACE}++{QUOTE}{{0,2}}{LATER}{PART}){{0,4}}"
+PERSON = (
+    rf"{QUOTE}{{0,2}}\(?{FIRST}{FULL}"
+    rf"(?:{SPACE}*+,?{SPACE}*+{KIN}{CLOSE}[.:]?{SPACE}*+{FULL}){{0,2}}"
+)
 # "Shri Hospital" and "Dr. Ambedkar Road" are places, and the case needs them.
 SITE = (
     r"(?:chowk|road|marg|nagar|colony|hospital|clinic|statue|putala|school|college|temple|mandir"
@@ -79,7 +111,7 @@ SITE = (
     r"|चौक|रोड|मार्ग|नगर|कॉलनी|कॉलोनी|मंदिर|मंडळ|मंडल|रुग्णालय|अस्पताल|हॉस्पिटल|शाळा|स्कूल|विद्यालय"
     r"|महाविद्यालय|पुतळा|पुतळ्या|उद्यान|बाजार|पूल|पुल|गल्ली|गली|भवन)"
 )
-NUMBER = r"\s*(?:no|number|nr|num|नं|नंबर|क्र|क्रमांक)?\s*[.:#-]*\s*"
+NUMBER = r"\s*+(?:number|num|nr|no|नंबर|नं|क्रमांक|क्र)?+\s*+[.:#-]*+\s*+"
 # "House 3 days without water" counts days; it is not a house number.
 COUNTED = (
     r"(?:day|hour|hr|week|month|year|people|person|famil|resident|time|min"
@@ -98,22 +130,23 @@ PRIVATE = [
     r"\b[A-Z]{5}\d{4}[A-Z]\b",
     # Names, in English, Hinglish, romanised Marathi, Hindi and Marathi.
     (
-        rf"{OPEN}(?:my (?:full )?name(?: is|'s)|mera (?:pura )?naam|(?:maze|majhe|mazhe|maza|majha) (?:naav|nav)"
-        rf"|मेरा (?:पूरा )?नाम|(?:माझे|माझं) (?:पूर्ण )?(?:नाव|नांव)){SAID}{NAMES}"
+        rf"{OPEN}(?:my (?:full )?name(?: is|['\u2019]s)|mera (?:pura )?naam|(?:maze|majhe|mazhe|maza|majha) (?:naav|nav)"
+        rf"|मेरा (?:पूरा )?नाम|(?:माझे|माझं) (?:पूर्ण )?(?:नाव|नांव)){CLOSE}{SAID}{PERSON}"
     ),
     rf"{OPEN}this is {NAMES}\s+(?:speaking|calling|this side){CLOSE}",
     (
-        rf"{OPEN}(?:main|mai|mi|मैं|मी)\s+{NAMES}\s+"
+        # "main sach bol raha hoon" is "I am telling the truth", but Khare is also a surname.
+        rf"{OPEN}(?:main|mai|mi|मैं|मी)\s+(?!(?:sach|jhooth|jhuth|khara|khare|सच|झूठ|खरं|खरे|खोटं){CLOSE}){NAMES}\s+"
         rf"(?:bol (?:raha|rahi)|boltoy|boltey|bolat ahe|बोल रहा|बोल रही|बोलतोय|बोलतेय|बोलत आहे){CLOSE}"
     ),
     (
         rf"{OPEN}(?:yours (?:faithfully|sincerely|truly)|regards|आपला नम्र|आपली नम्र|भवदीय|प्रार्थी|अर्जदार)"
-        rf"\s*[,:-]?\s*{NAMES}"
+        rf"\s*+[,:-]?+\s*+{NAMES}"
     ),
-    rf"(?:^|(?<=[.,;\n।]))\s*(?:full )?(?:name|naam|naav|नाव|नाम)\s*[:=-]\s*{NAMES}",
+    rf"(?:^|(?<=[.,;\n।])){SPACE}*+(?:full )?(?:name|naam|naav|नाव|नाम)\s*+[:=-]\s*+{PERSON}",
     (
-        rf"{OPEN}(?:mrs?|ms|smt|shri|shrimati|dr|adv|श्री|श्रीमती|श्रीमान|सौ|डॉ)\.?\s+"
-        rf"(?!(?:{NAME}\s+){{0,3}}{SITE}{CLOSE}){NAME}(?:[ \t]+{NAME})?"
+        rf"{OPEN}(?:mrs?|ms|smt|shri|shrimati|dr|adv|श्री|श्रीमती|श्रीमान|सौ|डॉ)\.?\s++"
+        rf"(?!(?:{NAME}\s+){{0,3}}{SITE}{CLOSE}){NAME}(?:[ \t]+{NAME})?(?:[ \t]+(?=(?-i:[A-Z])){NAME})?"
     ),
     # Home addresses. A street or ward on its own is where the problem is, so it stays.
     (
@@ -121,10 +154,10 @@ PRIVATE = [
         rf"|ghar|makan|घर|मकान|फ्लॅट|फ्लैट|प्लॉट|खोली){NUMBER}{UNIT}"
     ),
     rf"{OPEN}(?:my|home|permanent|residential|present|current|postal) address{SAID}{REST}",
-    rf"{OPEN}(?:address|pata|patta|पता|पत्ता)\s*:\s*{REST}",
+    rf"{OPEN}(?:address|pata|patta|पता|पत्ता)\s*+:\s*+{REST}",
     rf"{OPEN}(?:mera pata|(?:maza|majha|mazha) patta|मेरा पता|माझा पत्ता){SAID}{REST}",
-    rf"{OPEN}i (?:live|stay|reside) at\s+{REST}",
-    rf"{OPEN}(?:residing|staying|living) at\s+{REST}",
+    rf"{OPEN}i (?:live|stay|reside) at\s++{REST}",
+    rf"{OPEN}(?:residing|staying|living) at\s++{REST}",
 ]
 HIDE = re.compile("|".join(PRIVATE), re.IGNORECASE)
 # Only capital letters tell "I am Ravi Patil" from "I am very worried", so case matters here.
