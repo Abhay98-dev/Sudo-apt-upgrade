@@ -35,6 +35,13 @@ Use an isolated development project. Remove synthetic submissions, audio, identi
 - Masking before AI use now covers introduced or titled names and addresses in English, Hindi, Marathi and Hinglish. Ticket numbers and dates stay readable. The stored original is unchanged. A name written with no introduction or title can still be missed, so masking is not proof of complete redaction.
 - With AI off, a report posted straight to `/grievances` is not checked by the worker, so no entry is written. The confirmed-draft path always checks.
 
+### Drafts on the device · 30 December 2026
+
+- The New report form keeps one unfinished report per signed-in person in browser storage for up to 7 days. It is saved only after `/drafts/screen` says that the report is not private and its service is known. If the check cannot be reached, nothing is saved. If a saved report becomes private, the copy is removed.
+- Photos, voice recordings and the AI choice are never kept. "Clear draft" and signing out remove the copy. A session that expires by itself keeps it for the same person's next sign-in.
+- A request with no answer is sent again with the same key when the connection returns, so the server registers one case. This works while the New report page is open. A private report is retried from memory only.
+- Private wording that the rules do not recognise can still be saved on the citizen's own device once an ordinary service is chosen. The "Restricted handling" box always prevents saving.
+
 ### Handoff controls
 
 The combined launcher generates an ephemeral mock token if the operator supplied none. It exports this after launching the frontend. Restarting the launcher rotates an ephemeral credential. Use a separate fixed backend-only secret when running processes separately. Notifications store only fixed template copy in the simulated email and WhatsApp fields and omit the external previews for protected cases. No real recipient is needed.

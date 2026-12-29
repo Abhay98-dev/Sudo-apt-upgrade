@@ -7,7 +7,21 @@ import { z } from "zod";
 import { PageHeader, ErrorState, Skeleton } from "../components/Shared";
 import { plain } from "../services/format";
 import { Button } from "../components/ui/button";
-import { api, useData, upload, cache, type Detail } from "../services/api";
+import {
+  api,
+  useData,
+  upload,
+  cache,
+  Refused,
+  type Detail,
+} from "../services/api";
+import {
+  forget,
+  load,
+  save,
+  type Fields,
+  type Send,
+} from "../services/pending";
 import { useLocationFix } from "../components/useLocationFix";
 import { Mic, MapPin, Camera, Trash2, ShieldCheck } from "lucide-react";
 import { MapContainer, TileLayer, Marker, useMapEvents } from "react-leaflet";
@@ -33,9 +47,33 @@ function MapClick({ onMove }: { onMove: (x: Coordinates) => void }) {
   }, [map]);
   return null;
 }
-export default function Intake() {
+export default function Intake({ uid }: { uid: string }) {
+  // Clearing a draft starts a new form, so no field, photo or recording is left.
+  const [form, renew] = useState({ round: 0, notice: "" });
+  return (
+    <ReportForm
+      key={form.round}
+      uid={uid}
+      notice={form.notice}
+      onClear={(notice) => {
+        forget(uid);
+        renew(({ round }) => ({ round: round + 1, notice }));
+      }}
+    />
+  );
+}
+function ReportForm({
+  uid,
+  notice,
+  onClear,
+}: {
+  uid: string;
+  notice: string;
+  onClear: (notice: string) => void;
+}) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const [kept] = useState(() => load(uid));
   const {
     register,
     handleSubmit,
@@ -45,24 +83,44 @@ export default function Intake() {
     formState: { errors },
   } = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { text: "", asset: "", sensitive: false },
+    defaultValues: {
+      text: kept?.text || "",
+      asset: kept?.asset || "",
+      sensitive: false,
+    },
   });
   const fix = useLocationFix();
-  const [manual, setManual] = useState(["", ""]);
-  const [placed, place] = useState(false);
-  const [point, setPoint] = useState<Coordinates>([22.5, 79]),
+  // A restored pin is shown on the map, but the citizen confirms it again.
+  const [manual, setManual] = useState(kept?.point?.map(String) || ["", ""]);
+  const [placed, place] = useState(!!kept?.point);
+  const [point, setPoint] = useState<Coordinates>(kept?.point || [22.5, 79]),
     [gps, setGPS] = useState<number>(),
     [center, setCenter] = useState<Coordinates>(point),
-    [map, toggle] = useState(false),
+    [map, toggle] = useState(!!kept?.point),
     [confirmed, confirm] = useState(false),
-    [address, landmark] = useState("");
+    [address, landmark] = useState(kept?.landmark || "");
   const [attachments, setFiles] = useState<string[]>([]),
     [recording, setRecording] = useState(false),
     [voice, setVoice] = useState(""),
     [consent, allow] = useState(false),
     [verified, verify] = useState(false);
-  const [message, show] = useState(""),
+  const [message, show] = useState(
+      notice ||
+        (kept && !kept.send
+          ? "Your saved draft is back. Check it, confirm the map pin, and add photos, voice and AI consent again."
+          : ""),
+    ),
     [busy, wait] = useState(false);
+  // The exact request whose answer never arrived. It may already have been
+  // registered, so the form stays locked and only this same request is repeated.
+  const [pending, hold] = useState(kept?.send),
+    [failed, fail] = useState(!!kept?.send);
+  // The form as it was when the review request was lost.
+  const [lost, lose] = useState("");
+  const [device, keep] = useState<"" | "saved" | "private" | "unsure">(
+    kept ? "saved" : "",
+  );
+  const screened = useRef("");
   const privateNow = useRef(false);
   const clip = useRef<Blob | null>(null);
   const uploaded = useRef("");
@@ -77,9 +135,9 @@ export default function Intake() {
     useData<
       { code: string; name: string; talukas: string[]; protected: boolean }[]
     >("catalog");
-  const [category, pick] = useState(""),
-    [taluka, area] = useState(""),
-    [affected, count] = useState("");
+  const [category, pick] = useState(kept?.category || ""),
+    [taluka, area] = useState(kept?.taluka || ""),
+    [affected, count] = useState(kept?.affected || "");
   type Draft = {
     id: string;
     version: number;
@@ -125,6 +183,59 @@ export default function Intake() {
     i18n.language,
   ]);
   const current = draft?.snapshot === snapshot ? draft : undefined;
+  const fields: Fields = {
+    text: watch("text"),
+    asset: watch("asset"),
+    category,
+    taluka,
+    affected,
+    landmark: address,
+    point: map && placed ? point : null,
+  };
+  const written = JSON.stringify(fields);
+  // Keep an unfinished report on this device, but only after the service has
+  // checked these exact words. When the check cannot run, nothing is saved.
+  useEffect(() => {
+    if (pending) return;
+    const report: Fields = JSON.parse(written);
+    if (sensitive || report.text.trim().length < 5) {
+      screened.current = "";
+      forget(uid);
+      keep(sensitive ? "private" : "");
+      return;
+    }
+    if (screened.current === written) return;
+    let live = true;
+    const timer = setTimeout(async () => {
+      let state: "" | "saved" | "private" | "unsure" = "";
+      try {
+        const result = await api<{ private: boolean; unsure: boolean }>(
+          "drafts/screen",
+          {
+            text: report.text,
+            details: report.asset + "\n" + report.landmark,
+            category: report.category || null,
+          },
+        );
+        if (!live) return;
+        if (result.private || result.unsure) {
+          screened.current = "";
+          forget(uid);
+          state = result.private ? "private" : "unsure";
+        } else {
+          screened.current = written;
+          if (save(uid, report)) state = "saved";
+        }
+      } catch {
+        // Unchecked words stay in this page only.
+      }
+      if (live) keep(state);
+    }, 1500);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [written, sensitive, pending, uid]);
   useEffect(
     () => () => {
       micRequest.current++;
@@ -141,6 +252,7 @@ export default function Intake() {
     [voice],
   );
   function move(pos: Coordinates) {
+    if (pending) return;
     fix.stop();
     place(true);
     setManual(pos.map(String));
@@ -279,6 +391,34 @@ export default function Intake() {
       wait(false);
     }
   }
+  async function deliver(request: Send) {
+    wait(true);
+    try {
+      const g = await api<Detail>(request.path, request.body, request.key);
+      forget(uid);
+      // Confirmation returned a receipt. Do not make the user wait for the
+      // subsequent detail request or refresh unrelated profile/catalog data.
+      navigate("/case/" + g.id, { state: { submitted: g.tracking_id } });
+      void cache.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          /^(grievances\/me|notifications)(\?|$)/.test(String(queryKey[0])),
+      });
+    } catch (e) {
+      if (e instanceof Refused) {
+        // Nothing was registered. Keep the words, but never repeat this request.
+        const old = load(uid);
+        if (old) save(uid, { ...old, send: undefined });
+        hold(undefined);
+        fail(false);
+        show(String(e));
+      } else {
+        fail(true);
+        show("");
+      }
+    } finally {
+      wait(false);
+    }
+  }
   const submit = handleSubmit(async (data) => {
     if (busy || recording || (voice && !verified)) return;
     if (map && (!confirmed || !placed || fix.locating)) {
@@ -320,39 +460,77 @@ export default function Intake() {
       attempt.current = { key: crypto.randomUUID(), payload: serialized };
     try {
       if (official && !current) {
-        const d = await api<Draft>("drafts", {
-          report: payload,
-          allow_ai: assist && !sensitive,
-          category: category || null,
-          taluka: taluka || null,
-          affected: affected ? Number(affected) : null,
-          draft_id: draft?.id,
-          version: draft?.version,
+        const review = (old?: Draft) =>
+          api<Draft>("drafts", {
+            // A new draft must stay as private as the one it replaces.
+            report:
+              draft && !old && sensitive
+                ? { ...payload, sensitive: true }
+                : payload,
+            allow_ai: assist && !sensitive,
+            category: category || null,
+            taluka: taluka || null,
+            affected: affected ? Number(affected) : null,
+            draft_id: old?.id,
+            version: old?.version,
+          });
+        const d = await review(draft).catch((e) => {
+          // The lost request may have updated the draft, which makes our copy old.
+          if (lost && draft && e instanceof Refused && /stale/i.test(e.message))
+            return review();
+          throw e;
         });
         preview({ ...d, snapshot });
+        lose("");
         show("");
         return;
       }
-      const g =
-        official && current
-          ? await api<Detail>("drafts/" + current.id + "/confirm", {
-              confirmed: true,
-              version: current.version,
-            })
-          : await api<Detail>("grievances", payload, attempt.current.key);
-      // Confirmation returned a receipt. Do not make the user wait for the
-      // subsequent detail request or refresh unrelated profile/catalog data.
-      navigate("/case/" + g.id, { state: { submitted: g.tracking_id } });
-      void cache.invalidateQueries({
-        predicate: ({ queryKey }) =>
-          /^(grievances\/me|notifications)(\?|$)/.test(String(queryKey[0])),
-      });
     } catch (e) {
-      show(String(e));
+      const refused = e instanceof Refused;
+      lose(refused ? "" : snapshot);
+      show(refused ? String(e) : "");
+      return;
     } finally {
       wait(false);
     }
+    const request: Send = current
+      ? {
+          path: "drafts/" + current.id + "/confirm",
+          body: { confirmed: true, version: current.version },
+        }
+      : { path: "grievances", body: payload, key: attempt.current.key };
+    // Store the request before sending it, so a closed page cannot lose it. If it
+    // may not be stored, remove the draft too: resuming it could register twice.
+    if (!sensitive && screened.current === written)
+      keep(save(uid, { ...fields, send: request }) ? "saved" : "");
+    else {
+      forget(uid);
+      keep(sensitive ? "private" : "");
+    }
+    hold(request);
+    await deliver(request);
   });
+  const waiting = !!lost && lost === snapshot && !current;
+  const again = useRef(() => {});
+  useEffect(() => {
+    again.current = () => {
+      if (busy || !navigator.onLine) return;
+      if (pending) void deliver(pending);
+      else if (waiting) void submit();
+    };
+  });
+  useEffect(() => {
+    if (!pending && !waiting) return;
+    const retry = () => again.current();
+    // A report restored from this device is sent at once.
+    if (pending) retry();
+    window.addEventListener("online", retry);
+    const timer = setInterval(retry, 20000);
+    return () => {
+      window.removeEventListener("online", retry);
+      clearInterval(timer);
+    };
+  }, [pending, waiting]);
   return (
     <>
       <PageHeader
@@ -361,367 +539,425 @@ export default function Intake() {
       />
       {catalog.isLoading && <Skeleton />}
       <form className="panel stack intake-form" onSubmit={submit}>
-        <label>
-          {t("Describe the issue")}
-          <textarea
-            {...register("text")}
-            rows={6}
-            maxLength={5000}
-            placeholder={t(
-              "What happened? Include a nearby landmark if relevant.",
-            )}
-          />
-        </label>
-        {errors.text && <p role="alert">{t("Enter 5 to 5000 characters.")}</p>}
-        <div className="hint">
-          <label className="actions">
-            <ShieldCheck size={18} />
-            <input type="checkbox" {...register("sensitive")} />{" "}
-            {t("Restricted handling")}
-          </label>
-          <p>
-            {t(
-              "For sensitive issues. Only cleared staff can handle the case. External voice transcription is disabled.",
-            )}
-          </p>
-        </div>
-        {official && (
-          <>
-            <label>
-              {t("Service")}
-              <select
-                aria-label={t("Service")}
-                value={category}
-                onChange={(e) => pick(e.target.value)}
-              >
-                <option value="">{t("Identify from description")}</option>
-                {catalog.data?.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {t(c.name)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {!category && !sensitive && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={assist}
-                  onChange={(e) => setAssist(e.target.checked)}
-                />{" "}
-                {t(
-                  "Allow an external AI service to suggest a category from masked text if needed. Omit personal details.",
-                )}
-              </label>
-            )}
-            <label>
-              {t("Taluka")}
-              <select
-                aria-label={t("Taluka")}
-                value={taluka}
-                onChange={(e) => area(e.target.value)}
-              >
-                <option value="">{t("Unsure")}</option>
-                {Array.from(new Set(catalog.data?.flatMap((c) => c.talukas)))
-                  .sort()
-                  .map((a) => (
-                    <option key={a}>{a}</option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              {t("People affected, if known")}
-              <input
-                type="number"
-                min="1"
-                max="10000000"
-                value={affected}
-                onChange={(e) => count(e.target.value)}
-              />
-            </label>
-          </>
-        )}
-        <h3>{t("Evidence and location")}</h3>
-        <div className="actions">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy || !!voice || (!recording && fileCount >= 4)}
-            onClick={record}
-          >
-            <Mic size={17} />
-            {t(recording ? "Stop" : "Record voice")}
-          </Button>
-          <label className="pick">
-            <Camera size={17} />
-            {t("Add photos")} ({fileCount}/4)
-            <input
-              className="sr-only"
-              type="file"
-              accept="image/jpeg,image/png"
-              disabled={busy || recording || fileCount >= 4}
-              onChange={(e) => {
-                if (e.target.files?.[0]) send(e.target.files[0]);
-                e.target.value = "";
-              }}
+        <fieldset className="stack" disabled={!!pending}>
+          <label>
+            {t("Describe the issue")}
+            <textarea
+              {...register("text")}
+              rows={6}
+              maxLength={5000}
+              placeholder={t(
+                "What happened? Include a nearby landmark if relevant.",
+              )}
             />
           </label>
-          <Button
-            type="button"
-            variant="outline"
-            aria-pressed={map}
-            onClick={() => {
-              fix.stop();
-              toggle(!map);
-            }}
-          >
-            <MapPin size={17} />
-            {t("Add location")}
-          </Button>
-        </div>
-        {voice && (
-          <section className="hint stack">
-            <div className="actions">
-              <audio src={voice} controls />
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy && !transcribing}
-                onClick={removeVoice}
-              >
-                <Trash2 size={16} />
-                {t("Remove recording")}
-              </Button>
-            </div>
-            {!sent && (
-              <p>
-                {t(
-                  "Preview only. Audio uploads when you transcribe or submit for review.",
-                )}
-              </p>
-            )}
-            {!sensitive && !sent && (
-              <>
+          {errors.text && (
+            <p role="alert">{t("Enter 5 to 5000 characters.")}</p>
+          )}
+          <div className="hint">
+            <label className="actions">
+              <ShieldCheck size={18} />
+              <input type="checkbox" {...register("sensitive")} />{" "}
+              {t("Restricted handling")}
+            </label>
+            <p>
+              {t(
+                "For sensitive issues. Only cleared staff can handle the case. External voice transcription is disabled.",
+              )}
+            </p>
+          </div>
+          {official && (
+            <>
+              <label>
+                {t("Service")}
+                <select
+                  aria-label={t("Service")}
+                  value={category}
+                  onChange={(e) => pick(e.target.value)}
+                >
+                  <option value="">{t("Identify from description")}</option>
+                  {catalog.data?.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {t(c.name)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {!category && !sensitive && (
                 <label>
                   <input
                     type="checkbox"
-                    disabled={busy}
-                    checked={consent}
-                    onChange={(e) => allow(e.target.checked)}
+                    checked={assist}
+                    onChange={(e) => setAssist(e.target.checked)}
                   />{" "}
                   {t(
-                    "Allow an external speech service to convert this demo recording to text.",
+                    "Allow an external AI service to suggest a category from masked text if needed. Omit personal details.",
                   )}
                 </label>
-                {consent && (
-                  <Button type="button" disabled={busy} onClick={transcribe}>
-                    {t("Transcribe recording")}
-                  </Button>
-                )}
-              </>
-            )}
-            <label>
-              <input
-                type="checkbox"
-                checked={verified}
-                disabled={busy}
-                onChange={(e) => verify(e.target.checked)}
-              />{" "}
-              {t(
-                transcribed
-                  ? "Confirm transcript"
-                  : "Attach this recording to my report",
               )}
+              <label>
+                {t("Taluka")}
+                <select
+                  aria-label={t("Taluka")}
+                  value={taluka}
+                  onChange={(e) => area(e.target.value)}
+                >
+                  <option value="">{t("Unsure")}</option>
+                  {Array.from(new Set(catalog.data?.flatMap((c) => c.talukas)))
+                    .sort()
+                    .map((a) => (
+                      <option key={a}>{a}</option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                {t("People affected, if known")}
+                <input
+                  type="number"
+                  min="1"
+                  max="10000000"
+                  value={affected}
+                  onChange={(e) => count(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <h3>{t("Evidence and location")}</h3>
+          <div className="actions">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || !!voice || (!recording && fileCount >= 4)}
+              onClick={record}
+            >
+              <Mic size={17} />
+              {t(recording ? "Stop" : "Record voice")}
+            </Button>
+            <label className="pick">
+              <Camera size={17} />
+              {t("Add photos")} ({fileCount}/4)
+              <input
+                className="sr-only"
+                type="file"
+                accept="image/jpeg,image/png"
+                disabled={busy || recording || fileCount >= 4}
+                onChange={(e) => {
+                  if (e.target.files?.[0]) send(e.target.files[0]);
+                  e.target.value = "";
+                }}
+              />
             </label>
-          </section>
-        )}
-        {map && (
-          <>
-            {sensitive && (
-              <p>
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={map}
+              onClick={() => {
+                fix.stop();
+                toggle(!map);
+              }}
+            >
+              <MapPin size={17} />
+              {t("Add location")}
+            </Button>
+          </div>
+          {voice && (
+            <section className="hint stack">
+              <div className="actions">
+                <audio src={voice} controls />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy && !transcribing}
+                  onClick={removeVoice}
+                >
+                  <Trash2 size={16} />
+                  {t("Remove recording")}
+                </Button>
+              </div>
+              {!sent && (
+                <p>
+                  {t(
+                    "Preview only. Audio uploads when you transcribe or submit for review.",
+                  )}
+                </p>
+              )}
+              {!sensitive && !sent && (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={consent}
+                      onChange={(e) => allow(e.target.checked)}
+                    />{" "}
+                    {t(
+                      "Allow an external speech service to convert this demo recording to text.",
+                    )}
+                  </label>
+                  {consent && (
+                    <Button type="button" disabled={busy} onClick={transcribe}>
+                      {t("Transcribe recording")}
+                    </Button>
+                  )}
+                </>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={verified}
+                  disabled={busy}
+                  onChange={(e) => verify(e.target.checked)}
+                />{" "}
                 {t(
-                  "External map tiles are hidden for protected reports. Use coordinates or a landmark.",
+                  transcribed
+                    ? "Confirm transcript"
+                    : "Attach this recording to my report",
+                )}
+              </label>
+            </section>
+          )}
+          {map && (
+            <>
+              {sensitive && (
+                <p>
+                  {t(
+                    "External map tiles are hidden for protected reports. Use coordinates or a landmark.",
+                  )}
+                </p>
+              )}
+              <p className="hint">
+                {t(
+                  "Choose the incident location on the map or use your device. Check the pin before confirming.",
                 )}
               </p>
-            )}
-            <p className="hint">
-              {t(
-                "Choose the incident location on the map or use your device. Check the pin before confirming.",
-              )}
-            </p>
-            <MapContainer
-              key={center.join()}
-              center={center}
-              zoom={placed ? 16 : 4}
-            >
-              {!sensitive && (
-                <TileLayer
-                  attribution="© OpenStreetMap contributors"
-                  url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
-              )}
-              <MapClick onMove={move} />
-              {placed && (
-                <Marker
-                  icon={icon}
-                  position={point}
-                  draggable
-                  eventHandlers={{
-                    dragend: (e) => {
-                      const p = e.target.getLatLng();
-                      move([p.lat, p.lng]);
-                    },
+              <MapContainer
+                key={center.join()}
+                center={center}
+                zoom={placed ? 16 : 4}
+              >
+                {!sensitive && (
+                  <TileLayer
+                    attribution="© OpenStreetMap contributors"
+                    url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                  />
+                )}
+                <MapClick onMove={move} />
+                {placed && (
+                  <Marker
+                    icon={icon}
+                    position={point}
+                    draggable
+                    eventHandlers={{
+                      dragend: (e) => {
+                        const p = e.target.getLatLng();
+                        move([p.lat, p.lng]);
+                      },
+                    }}
+                  />
+                )}
+              </MapContainer>
+              <div className="actions">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    if (fix.locating) {
+                      fix.stop();
+                      return;
+                    }
+                    confirm(false);
+                    fix.locate((coords) => {
+                      const pos: Coordinates = [
+                        coords.latitude,
+                        coords.longitude,
+                      ];
+                      move(pos);
+                      setCenter(pos);
+                      setGPS(coords.accuracy);
+                    });
                   }}
-                />
+                >
+                  {t(
+                    fix.locating ? "Cancel location search" : "Use my location",
+                  )}
+                </Button>
+                {manual.map((x, i) => (
+                  <input
+                    key={i}
+                    aria-label={t(i ? "Longitude" : "Latitude")}
+                    type="number"
+                    step="any"
+                    placeholder={t(i ? "Longitude" : "Latitude")}
+                    value={x}
+                    min={i ? -180 : -90}
+                    max={i ? 180 : 90}
+                    onChange={(e) => {
+                      fix.stop();
+                      const fields = [...manual];
+                      fields[i] = e.target.value;
+                      setManual(fields);
+                      confirm(false);
+                      setGPS(undefined);
+                      if (
+                        fields.some((x) => !x) ||
+                        Math.abs(Number(fields[0])) > 90 ||
+                        Math.abs(Number(fields[1])) > 180
+                      ) {
+                        place(false);
+                        return;
+                      }
+                      const p: Coordinates = [
+                        Number(fields[0]),
+                        Number(fields[1]),
+                      ];
+                      place(true);
+                      setPoint(p);
+                      setCenter(p);
+                    }}
+                  />
+                ))}{" "}
+                {gps !== undefined && "± " + Math.round(gps) + " m"}
+              </div>
+              {fix.notice && (
+                <p role="status" className="hint warn">
+                  {fix.notice}
+                </p>
               )}
-            </MapContainer>
-            <div className="actions">
+              <input
+                value={address}
+                aria-label={t("Nearby landmark")}
+                placeholder={t("Nearby landmark")}
+                onChange={(e) => landmark(e.target.value)}
+              />
+              <input
+                {...register("asset")}
+                aria-label={t("Asset number, if known")}
+                placeholder={t("Asset number, if known")}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={!placed || fix.locating}
+                  checked={confirmed}
+                  onChange={(e) => confirm(e.target.checked)}
+                />{" "}
+                {t("Confirm pin")}
+              </label>
+            </>
+          )}
+          {catalog.error && <ErrorState retry={catalog.refetch} />}
+          {current && (
+            <section role="status" className="stack">
+              <h3>{t("Check your report before registration")}</h3>
+              <p>{watch("text")}</p>
+              {current.analysis.affected && (
+                <p>
+                  {t("People affected")} · {current.analysis.affected}
+                </p>
+              )}
+              {current.analysis.urgency && <p>{t("Urgent")}</p>}
+              <p>
+                {t(
+                  catalog.data?.find(
+                    (c) => c.code === current.analysis.category,
+                  )?.name || "Service needs review",
+                )}{" "}
+                · {current.analysis.taluka || t("Unknown taluka")} ·{" "}
+                {current.analysis.severity && plain(current.analysis.severity)}
+              </p>
+              {!current.analysis.category && !sensitive && (
+                <p className="hint warn">
+                  {t(
+                    "Choose a service above to help route your report. If you submit without one, a reviewer will need to ask for clarification and your details will stay hidden.",
+                  )}
+                </p>
+              )}
+              <p>
+                {sensitive
+                  ? t("Protected report")
+                  : t(
+                      "Routine reports may use masked text for external similarity search after confirmation.",
+                    )}
+              </p>
+              {current.analysis.question && (
+                <strong>
+                  {current.analysis.question}{" "}
+                  {t("Update the fields above or confirm for human review.")}
+                </strong>
+              )}
+              {current.analysis.conflict && (
+                <p>{t("Service mismatch flagged for review.")}</p>
+              )}
+            </section>
+          )}
+          {message && <p role="status">{t(message)}</p>}
+          <Button
+            type="submit"
+            disabled={
+              !catalog.data ||
+              busy ||
+              fix.locating ||
+              recording ||
+              (!!voice && !verified)
+            }
+          >
+            {official
+              ? current
+                ? t("Confirm and register")
+                : t("Review draft")
+              : t("Submit report")}
+          </Button>
+        </fieldset>
+        {((pending && failed) || waiting) && (
+          <p role="status" className="hint warn">
+            {t(
+              waiting
+                ? "The connection was lost. We will ask for the review again automatically."
+                : device === "saved"
+                  ? "Your report is waiting for a connection. It is saved on this device, will be sent again automatically, and will be registered only once."
+                  : "Your report is waiting for a connection. Keep this page open: it is not saved on this device. It will be sent again automatically and registered only once.",
+            )}
+          </p>
+        )}
+        {!pending && device && (
+          <p className="hint">
+            {t(
+              device === "saved"
+                ? "Draft saved on this device for 7 days. Photos, voice and AI consent are not saved. On a shared phone, clear it before you leave."
+                : device === "private"
+                  ? "Private reports are not saved on this device."
+                  : "Not saved on this device yet. Choose a service to save this draft.",
+            )}
+          </p>
+        )}
+        {(pending || fields.text) && (
+          <div className="actions">
+            {((pending && failed) || waiting) && (
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => {
-                  if (fix.locating) {
-                    fix.stop();
-                    return;
-                  }
-                  confirm(false);
-                  fix.locate((coords) => {
-                    const pos: Coordinates = [
-                      coords.latitude,
-                      coords.longitude,
-                    ];
-                    move(pos);
-                    setCenter(pos);
-                    setGPS(coords.accuracy);
-                  });
-                }}
+                disabled={busy}
+                onClick={() => again.current()}
               >
-                {t(fix.locating ? "Cancel location search" : "Use my location")}
+                {t("Send now")}
               </Button>
-              {manual.map((x, i) => (
-                <input
-                  key={i}
-                  aria-label={t(i ? "Longitude" : "Latitude")}
-                  type="number"
-                  step="any"
-                  placeholder={t(i ? "Longitude" : "Latitude")}
-                  value={x}
-                  min={i ? -180 : -90}
-                  max={i ? 180 : 90}
-                  onChange={(e) => {
-                    fix.stop();
-                    const fields = [...manual];
-                    fields[i] = e.target.value;
-                    setManual(fields);
-                    confirm(false);
-                    setGPS(undefined);
-                    if (
-                      fields.some((x) => !x) ||
-                      Math.abs(Number(fields[0])) > 90 ||
-                      Math.abs(Number(fields[1])) > 180
-                    ) {
-                      place(false);
-                      return;
-                    }
-                    const p: Coordinates = [
-                      Number(fields[0]),
-                      Number(fields[1]),
-                    ];
-                    place(true);
-                    setPoint(p);
-                    setCenter(p);
-                  }}
-                />
-              ))}{" "}
-              {gps !== undefined && "± " + Math.round(gps) + " m"}
-            </div>
-            {fix.notice && (
-              <p role="status" className="hint warn">
-                {fix.notice}
-              </p>
             )}
-            <input
-              value={address}
-              aria-label={t("Nearby landmark")}
-              placeholder={t("Nearby landmark")}
-              onChange={(e) => landmark(e.target.value)}
-            />
-            <input
-              {...register("asset")}
-              aria-label={t("Asset number, if known")}
-              placeholder={t("Asset number, if known")}
-            />
-            <label>
-              <input
-                type="checkbox"
-                disabled={!placed || fix.locating}
-                checked={confirmed}
-                onChange={(e) => confirm(e.target.checked)}
-              />{" "}
-              {t("Confirm pin")}
-            </label>
-          </>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                onClear(
+                  pending
+                    ? "Draft cleared. That report may already be registered. Check My reports before you write it again."
+                    : "Draft cleared from this device.",
+                )
+              }
+            >
+              {t("Clear draft")}
+            </Button>
+          </div>
         )}
-        {catalog.error && <ErrorState retry={catalog.refetch} />}
-        {current && (
-          <section role="status" className="stack">
-            <h3>{t("Check your report before registration")}</h3>
-            <p>{watch("text")}</p>
-            {current.analysis.affected && (
-              <p>
-                {t("People affected")} · {current.analysis.affected}
-              </p>
-            )}
-            {current.analysis.urgency && <p>{t("Urgent")}</p>}
-            <p>
-              {t(
-                catalog.data?.find((c) => c.code === current.analysis.category)
-                  ?.name || "Service needs review",
-              )}{" "}
-              · {current.analysis.taluka || t("Unknown taluka")} ·{" "}
-              {current.analysis.severity && plain(current.analysis.severity)}
-            </p>
-            {!current.analysis.category && !sensitive && (
-              <p className="hint warn">
-                {t(
-                  "Choose a service above to help route your report. If you submit without one, a reviewer will need to ask for clarification and your details will stay hidden.",
-                )}
-              </p>
-            )}
-            <p>
-              {sensitive
-                ? t("Protected report")
-                : t(
-                    "Routine reports may use masked text for external similarity search after confirmation.",
-                  )}
-            </p>
-            {current.analysis.question && (
-              <strong>
-                {current.analysis.question}{" "}
-                {t("Update the fields above or confirm for human review.")}
-              </strong>
-            )}
-            {current.analysis.conflict && (
-              <p>{t("Service mismatch flagged for review.")}</p>
-            )}
-          </section>
-        )}
-        {message && <p role="status">{t(message)}</p>}
-        <Button
-          disabled={
-            !catalog.data ||
-            busy ||
-            fix.locating ||
-            recording ||
-            (!!voice && !verified)
-          }
-        >
-          {official
-            ? current
-              ? t("Confirm and register")
-              : t("Review draft")
-            : t("Submit report")}
-        </Button>
       </form>
     </>
   );
