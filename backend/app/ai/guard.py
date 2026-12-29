@@ -165,7 +165,9 @@ def plain(text):
     text = re.sub("[\u200b-\u200f\u2060\ufeff\u00ad]", "", text)
     text = text.replace("\u2019", "'").replace("\u2018", "'")
     text = text.replace("\u201c", '"').replace("\u201d", '"')
-    return re.sub(r"[^\S\n]+", " ", text)
+    text = re.sub(r"[^\S\n]+", " ", text)
+    # Many blank lines would each be tried as the start of an order, which is slow.
+    return re.sub(r" ?\n[ \n]*+", "\n", text)
 
 
 def injection(text):
