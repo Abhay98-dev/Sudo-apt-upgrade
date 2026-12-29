@@ -388,9 +388,7 @@ def verify_resolution_evidence(
     elif created_dt is not None:
         skew_s = DEFAULT_TIME_SKEW_MINUTES * 60
         if after_dt.timestamp() + skew_s < created_dt.timestamp():
-            report.suspicious.append(
-                "Photo capture timestamp precedes complaint submission time."
-            )
+            report.suspicious.append("Photo capture timestamp precedes complaint submission time.")
         else:
             report.matched.append("Photo capture timestamp is after complaint submission.")
 

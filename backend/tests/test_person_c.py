@@ -544,6 +544,6 @@ def test_b11_jobs_finish_keeps_terminal_resume_in_review_queue():
     )
     tree = ast.parse(jobs_src)
     assert tree is not None
-    assert "keep_in_review = bool(terminal and e[\"kind\"] == \"resume\")" in jobs_src
+    assert 'keep_in_review = bool(terminal and e["kind"] == "resume")' in jobs_src
     assert "insert into human_reviews(org,gid,case_version,proposal,reason,evidence)" in jobs_src
     assert "on conflict do nothing" in jobs_src

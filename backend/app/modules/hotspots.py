@@ -284,9 +284,7 @@ def analyze_hotspots(
             matched_repeat = False
             for cat in item["categories"]:
                 prior = last_repaired_by_cat.get(cat)
-                if prior and (
-                    prior["_resolved"] is None or prior["_resolved"] <= item["_created"]
-                ):
+                if prior and (prior["_resolved"] is None or prior["_resolved"] <= item["_created"]):
                     matched_repeat = True
                     break
             if matched_repeat:
@@ -303,9 +301,7 @@ def analyze_hotspots(
         avg_lat = sum(item["latitude"] for item in cluster) / len(cluster)
         avg_lon = sum(item["longitude"] for item in cluster) / len(cluster)
         talukas = [
-            item["broad_location"]["taluka"]
-            for item in cluster
-            if item["broad_location"]["taluka"]
+            item["broad_location"]["taluka"] for item in cluster if item["broad_location"]["taluka"]
         ]
         cited_cases = [
             {
