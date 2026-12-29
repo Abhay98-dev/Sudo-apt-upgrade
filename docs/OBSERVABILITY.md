@@ -6,9 +6,28 @@ The default `LANGFUSE_ENABLED=false` preserves local operation. To validate in a
 
 Before sharing, inspect the entire synthetic trace in the hosted interface including SDK-generated attributes. Verify there is no citizen text, name, precise location, contact, credentials, binary data or raw exception content. Share only a reviewed example with authorization. Confirm read-only access in a signed-out browser and record the URL in the submission. No public link was created or tested in this run. The local export test below verifies correlation and filtering.
 
+## What a step may contain
+
+`safe()` in `app/ai/telemetry.py` checks every value before it leaves, whatever the caller passes.
+
+| Field | What is exported |
+|---|---|
+| `result`, `reason`, `outcome`, `action`, `handoff`, `risk`, `language`, `provider` | A code from a fixed list. Any other text becomes `other`. |
+| `model` | Only a model name set in this deployment. Any other name becomes `other`. |
+| `policy_rule` | Only a service code in the form `C004`. Any other value becomes `other`. |
+| `confidence`, `similarity` | A number, rounded to four places. |
+| `tokens`, `attempt`, `ms`, `count`, `missing`, `policy` | A whole number. |
+| `review` | True or false. |
+| `refs` | Case references only. |
+| `error` | The exception class name, never its message. |
+
+Any other field is dropped. A protected case uses the single reason `protected` and does not name its service. When you add a review reason to an agent, add its code to `REASONS`. `test_telemetry.py` fails if one is missing.
+
 ## Independent check
 
-The audit added test_real_sdk_local_export. A real Langfuse client with an in-memory OpenTelemetry exporter collected the intake, memory, duplicate, policy, prediction, gate and notification spans using the same draft trace ID. A synthetic email was absent from exported attributes. This checks local SDK behavior only. The earlier fake-client test is retained to check the metadata allowlist. The hosted receiver, account retention, parent-child nesting and judge sharing remain unverified.
+The audit added test_real_sdk_local_export. A real Langfuse client with an in-memory OpenTelemetry exporter collected the intake, memory, duplicate, policy, prediction, gate and notification spans using the same draft trace ID. A synthetic email was absent from exported attributes. This checks local SDK behavior only. The earlier fake-client test is retained to check the metadata allowlist.
+
+On 30 December 2026 `test_telemetry.py` added local checks of the closed lists, of steps nested under their parent, of the exported model, reason and outcome, and of protected cases. It uses the real client with an in-memory exporter. The hosted receiver, account retention and judge sharing remain unverified. The SDK also attaches its own attributes, including the project public key, so inspect those before sharing.
 
 ### Judge handoff
 

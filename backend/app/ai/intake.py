@@ -173,7 +173,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                 method = "semantic"
         if allowed and not suggested:
             usage = []
-            with span(correlation or uuid4(), "draft.classification") as metadata:
+            with span(correlation or uuid4(), "draft.classification", usage) as metadata:
                 try:
                     answer = providers.analyze(
                         clean(report.text),
@@ -187,12 +187,6 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                         method = "provider"
                 except providers.Unavailable:
                     metadata["result"] = "manual"
-                if usage:
-                    metadata.update(
-                        provider=usage[-1].get("provider"),
-                        tokens=usage[-1].get("tokens"),
-                        attempt=len(usage),
-                    )
         cat = turn.category or (k if strong else suggested)
         conflict = bool(strong and turn.category and turn.category != k)
         m = master.get(cat, {})
