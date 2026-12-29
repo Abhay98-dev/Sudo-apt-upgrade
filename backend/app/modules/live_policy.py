@@ -153,7 +153,19 @@ def refresh(s, o, master):
         if code in master:
             bind(s, g, master[code], g["policy_answers"], refreshing=True)
         elif code:
-            raise ValueError("Open case references a missing service")
+            # Retired local-demo codes predate V1 and cannot be guessed from a new master.
+            detach(s, g)
+            s.run(
+                "update human_reviews set decision='superseded',version=version+1 where org=:o and gid=:i and decision is null",
+                o=o,
+                i=g["id"],
+            )
+            s.run(
+                "update grievances set officer=null,incident=null,estimate=null where org=:o and id=:i",
+                o=o,
+                i=g["id"],
+            )
+            review(s, g, "Previous service retired. Select a current service.")
 
 
 def public_policy(p):

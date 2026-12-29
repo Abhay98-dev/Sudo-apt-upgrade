@@ -34,7 +34,12 @@ export function Questions({ fields }: { fields: Field[] }) {
       <label className="stack" key={q.field_id}>
         {t(q.prompt)}
         {q.type === "enum" || q.type === "boolean" ? (
-          <select name={q.field_id} required defaultValue="">
+          <select
+            aria-label={t(q.prompt)}
+            name={q.field_id}
+            required
+            defaultValue=""
+          >
             <option value="" disabled>
               {t("Select")}
             </option>
