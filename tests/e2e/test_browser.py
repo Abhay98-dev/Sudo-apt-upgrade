@@ -160,6 +160,20 @@ def test_browser(monkeypatch):
             expect(citizen.get_by_role("heading", name="Notifications")).to_be_visible()
             citizen.get_by_role("button", name="Back", exact=True).click()
             expect(citizen.get_by_text("Surface patched")).to_be_visible()
+            # No supervisor has been configured. A reviewer can still route this dispute.
+            citizen.get_by_label("Note or resolution details").fill("The surface is still broken")
+            with citizen.expect_response(lambda r: r.url.endswith("/actions")) as dispute:
+                citizen.get_by_role("button", name="reopen", exact=True).click()
+            assert dispute.value.ok and dispute.value.json()["level"] == 1
+            review.reload()
+            review.get_by_label("Category", exact=True).select_option("ROADS")
+            review.get_by_label("Officer", exact=True).select_option(str(demo_id("ROADS")))
+            with review.expect_response(lambda r: r.url.endswith("/actions")) as reassignment:
+                review.get_by_role("button", name="assign", exact=True).click()
+            assert reassignment.value.ok and reassignment.value.json()["status"] == "ASSIGNED"
+            officer.reload()
+            expect(officer.get_by_role("button", name="start", exact=True)).to_be_visible()
+
             from test_graph import enable, run
 
             enable(monkeypatch)

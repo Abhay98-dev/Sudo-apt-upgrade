@@ -87,6 +87,9 @@ def advance(s, g, *, dispute="", actor=None):
     top = current >= 2
     new = None if top else owner(s, o, department, level, restricted, g["officer"])
     intervention = top or new is None
+    # Preserve ongoing work on a missed deadline. A dispute needs a fresh assignment.
+    retain = intervention and not dispute
+    responsible = g["officer"] if retain else new
     due = g["due"] if top else stamp + timedelta(hours=hours[level - 1])
     if not s.one(
         """insert into deadline_history(org,gid,trigger_key,reason,note,prior_level,level,
@@ -100,7 +103,7 @@ def advance(s, g, *, dispute="", actor=None):
         old=current,
         level=level,
         prev=g["officer"],
-        owner=new,
+        owner=responsible,
         prior=g["due"],
         due=due,
         stamp=stamp,
@@ -115,13 +118,17 @@ def advance(s, g, *, dispute="", actor=None):
             level=level,
             due=g["due"],
         )
-    detach(s, g)
-    if new and not held:
+    if not retain:
+        detach(s, g)
+    # An officer following up with the citizen occupies one workload slot.
+    awaiting_input = waiting or g["status"] == "AWAITING_CLARIFICATION"
+    if new and (not held or awaiting_input):
         s.run("insert into assignments(org,gid,officer) values(:o,:i,:u)", **key, u=new)
     if dispute and g["officer"]:
         emit(s, o, i, "notify", recipient=g["officer"], message="FORMER_REOPENED")
     updated = s.one(
-        """update grievances set officer=:u,level=:level,due=:due,incident=null,
+        """update grievances set officer=:u,level=:level,due=:due,
+      incident=case when :retain then incident end,
       resolved=null,estimate=null,scanned=null,human_intervention_required=:flag,
       policy_version=:version,
       intake=case when :changed then coalesce(intake,'{}'::jsonb) ||
@@ -130,7 +137,8 @@ def advance(s, g, *, dispute="", actor=None):
       effective_department=:dept,policy_pending=:pending,input_version=input_version+:inc
       where org=:o and id=:i returning *""",
         **key,
-        u=new,
+        u=responsible,
+        retain=retain,
         changed=changed,
         version=m["version"] if changed else g["policy_version"],
         revision=m["revision"] if changed else None,
@@ -153,18 +161,20 @@ def advance(s, g, *, dispute="", actor=None):
         )
     else:
         message = f"Escalated to {TIERS[level]}"
-    if waiting:
+    if retain:
+        status, processing = g["status"], g["processing_status"]
+    elif waiting:
         status, processing = "AWAITING_CLARIFICATION", "WAITING_FOR_INPUT"
     elif review_change:
         status, processing = "REOPENED", "MANUAL_REQUIRED"
     elif held:
         status, processing = g["status"], g["processing_status"]
     elif not new:
-        status, processing = ("REOPENED" if dispute else "TRIAGE"), "MANUAL_REQUIRED"
+        status, processing = "REOPENED", "MANUAL_REQUIRED"
     else:
         status, processing = "ASSIGNED", "SUCCEEDED"
     updated = transition(s, updated, status, processing, None, message)
-    if held:
+    if held or retain:
         s.run(
             "update human_reviews set case_version=:v,version=version+1 where org=:o and gid=:i and decision is null",
             **key,

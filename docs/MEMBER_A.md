@@ -10,7 +10,7 @@ This guide covers the synthetic HackFusion district. Run the demo in an isolated
 | `member-a/escalation` | `member-a/live-policy` | Ext 07, migration 009, roster, deadline history, B26 and demo clock |
 | `member-a/chat-and-limits` | `member-a/escalation` | Citizen chat, tracking, translations, B24, browser scenario and handoff |
 
-These are stacked local branches. Member B should review the routing and agent integration. Member C should review the notification, case and task interfaces. Run `./infrastructure/check.sh` on a clean test machine before merging. It starts Docker services on ports 55439 and 6379 and uses a disposable civic_test database.
+PR #7 uses the combined branch `memberA`, including the review fixes below. The three earlier branches are local checkpoints. Member B should review the routing and agent integration. Member C should review the notification, case and task interfaces. Run `./infrastructure/check.sh` on a clean test machine before merging. It starts Docker services on ports 55439 and 6379 and uses a disposable civic_test database.
 
 The combined branch has one Alembic head at 009. Its chain is 006 → 007 → 009. Member C's 008 is absent here. If 008 lands first, make the **unmerged** 009 depend on it before rollout and test a fresh upgrade plus an upgrade from 006. If both migrations are already in use on separate branches, reconcile the heads with an Alembic merge revision. Never renumber a deployed revision.
 
@@ -92,6 +92,16 @@ APP_ENV=demo APP_TIME_OFFSET_SECONDS=72000 uv run python -m app.member_demo scan
 
 The offsets are absolute relative to real time. They apply to the scan process only. Database writes persist. No wall clock is changed. Production configuration rejects a nonzero offset. A missing eligible owner also flags intervention. An escalation never supplies missing citizen answers or grants review approval. Inspect **Escalation history** for prior and current deadlines and the main timeline for the dispute.
 
+### Escalation when staffing is incomplete
+
+Migration 009 initializes existing officers at duty level. An escalation level records the history of the case, so it can differ from the tier of its current officer.
+
+- **Missed deadline with no eligible successor** — the case advances one level up to level 2. The current officer keeps the incident, assignment and work status. Reviewers receive an intervention alert. At level 2 the prior deadline remains visible. Repeated scans skip flagged cases.
+- **Dispute with no eligible successor** — a reviewer can open the reopened case in the work queue, choose the category and assign an available officer at any tier. Clearance, department and capacity still apply. The same override applies to reviewer decisions in Reviews. Automatic routing and administrators retain their tier checks.
+- **Waiting for the citizen** — the policy deadline continues to run so outstanding details cannot hide overdue work. A handoff during clarification consumes one active assignment for the new officer and leaves the report waiting for input. A partial response keeps that slot unless new restrictions require releasing it. A further handoff transfers it. A complete answer releases the slot for the next routing decision. No field work can begin while clarification is outstanding.
+
+To exercise the fallback, start with only a duty officer, resolve a report and dispute it as the citizen. Sign in as a reviewer and assign the reopened case to the duty officer. Verify the level remains 1 and the officer can start work. The browser scenario exercises this path. The backend tests also check deadlines at all three levels and workload during clarification.
+
 ## Chat and request limits
 
 Open /chat as a citizen. Describe a problem, verify the service and taluka, answer the policy questions and confirm. Enter the GRV reference in a fresh chat to track it. Only the signed-in citizen's own reports are returned. The chat uses the existing draft and confirmation endpoints with optional AI draft analysis off. The configured workflow still runs after confirmation. Use the full form for map, voice and photo intake. Chat is guided and keeps UI state in memory. Server drafts follow existing retention rules.
@@ -128,3 +138,7 @@ Regression coverage lives in backend/tests/test_policy.py, test_ladder.py, test_
 - The backend run passed 155 tests in 83.13 seconds. The opt-in live model test was skipped. The four-role browser scenario passed in 25.55 seconds, including admin activation of V2, mobile C009 submission through Chat and tracking by GRV reference. The last operator permission and queued dispatch checks were subsequently covered by the backend run.
 - Ruff checks and formatting, the API contract, ESLint, the Vite production build and Git whitespace checks passed. These were individual checks with installed dependencies on alternate ports. The stock check.sh command was not run against the developer's usual ports.
 - Hosted Auth, private storage, restricted runtime grants, live AI, Langfuse and hosted deployment remain unverified. No shared database was migrated. Key rotation remains an operator task. Policy activation is synchronous and rechecks open cases in one transaction. Measure lock time on a copy before using it on a busy database.
+
+### PR #7 follow-up
+
+The four new missing-successor checks reproduced three officer 404s and one reviewer 409 on 7ba1e96. After the fix the local backend suite passed 161 tests with the live provider test skipped. The expanded browser scenario passed twice, including reopening and reassignment through the reviewer screen. The earlier intermittent failure was not reproduced. Ruff, ESLint, TypeScript and the production build passed. Regenerating OpenAPI produced no diff. These results cover the Member A branch in isolation. Repeat the integration checks against the merged base before release.

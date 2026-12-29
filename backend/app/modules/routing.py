@@ -60,20 +60,23 @@ def linkable(matches, asset, radius):
     )
 
 
-def officer_load(s, o, route, p, restricted, level=0):
+def officer_load(s, o, route, p, restricted, level=0, *, any_level=False):
     """Check the current roster before queuing a decision and again at execution."""
     officer = s.one(
         """select p.* from officer_profiles p join organization_memberships m using(org,uid)
-    where org=:o and uid=:u and m.active and role='officer' and tier=:level and department=:d and (not :r or m.restricted) for update of p""",
+    where org=:o and uid=:u and m.active and role='officer' and (:any_level or tier=:level)
+    and department=:d and (not :r or m.restricted) for update of p""",
         o=o,
         u=route.officer,
         d=p["department"],
         r=restricted,
         level=level,
+        any_level=any_level,
     )
     check(
         officer and officer["available"],
-        "Officer ineligible. Select an available officer in this department with the required clearance, then use Modify.",
+        "Officer ineligible. Check department, availability and clearance."
+        + ("" if any_level else f" This route requires officer level {level}."),
     )
     if not route.incident:
         count = s.one(
@@ -239,7 +242,15 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
             and shared["policy_version"] == p["version"],
             "Choose the active incident officer",
         )
-    load = officer_load(s, o, route, p, g["restricted"], g["level"])
+    load = officer_load(
+        s,
+        o,
+        route,
+        p,
+        g["restricted"],
+        g["level"],
+        any_level=actor is not None and actor.role == "reviewer",
+    )
     if not shared:
         if p["radius"] and not g["restricted"]:
             point = s.one("select point from grievance_locations where org=:o and gid=:i", o=o, i=i)

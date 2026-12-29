@@ -698,7 +698,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     registry.data?.officers.filter(
       (o) =>
         o.available &&
-        (o.tier ?? 0) === g.level &&
+        (me.role === "reviewer" || (o.tier ?? 0) === g.level) &&
         o.department === policy?.department &&
         (!(g.restricted || policy?.restricted) || o.restricted) &&
         (incident || o.workload < o.capacity),
@@ -877,7 +877,11 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
             <option value="">{t("Choose officer")}</option>
             {eligible.map((o) => (
               <option key={o.uid} value={o.uid}>
-                {short(o.uid)} · {o.workload}/{o.capacity}
+                {short(o.uid)} ·{" "}
+                {t(
+                  ["Duty officer", "Supervisor", "Senior officer"][o.tier ?? 0],
+                )}{" "}
+                · {o.workload}/{o.capacity}
               </option>
             ))}
           </select>

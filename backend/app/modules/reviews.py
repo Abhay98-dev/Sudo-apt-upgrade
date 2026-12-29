@@ -55,7 +55,13 @@ def decide(s, user, rid, body):
         )
         check(not policy["restricted"] or user.restricted, "Restricted reviewer required", 403)
         officer_load(
-            s, user.org, route, policy, g["restricted"] or policy["restricted"], g["level"]
+            s,
+            user.org,
+            route,
+            policy,
+            g["restricted"] or policy["restricted"],
+            g["level"],
+            any_level=True,
         )
     s.run(
         """update human_reviews set decision=:d,reviewer=:u,comment=:c,proposal=cast(:p as jsonb),version=version+1 where org=:o and id=:i""",

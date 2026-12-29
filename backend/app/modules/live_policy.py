@@ -61,6 +61,11 @@ def bind(s, g, m, answers, *, refreshing=False):
             d=policy["department"],
         )
     )
+    if g["officer"] and g["status"] == "AWAITING_CLARIFICATION" and not refreshing:
+        # Retain the follow-up slot across partial answers only while access is safe.
+        keep = bool(missing and not (restricted and not g["restricted"]))
+        if not keep:
+            detach(s, g)
     if refreshing:
         s.run(
             """insert into policy_changes(org,gid,revision,prior_due,due,prior_officer,department,missing)
@@ -198,8 +203,6 @@ def answer(s: DB, user: User, gid: UUID, body: Answers):
     merged = {**g["policy_answers"], **body.answers}
     p = resolve(m, g["intake"].get("taluka"), g["created"], merged)
     check(not any(q["field_id"] in body.answers for q in p["missing"]), "Check your answers", 422)
-    if g["officer"]:
-        detach(s, g)
     updated = bind(s, g, m, merged)
     if not updated["policy_pending"]:
         if (

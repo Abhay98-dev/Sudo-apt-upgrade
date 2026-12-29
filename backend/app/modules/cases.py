@@ -407,8 +407,12 @@ def change(s, user, gid, body):
                 emit(s, o, gid, "analyze", version=g["version"])
         elif a == "reply":
             check(st == "AWAITING_CLARIFICATION" and n)
+            if g["officer"]:
+                from app.modules.live_policy import detach
+
+                detach(s, g)
             s.run(
-                "update grievances set input_version=input_version+1,restricted=restricted or :r,identity_hidden=identity_hidden or :r where org=:o and id=:i",
+                "update grievances set officer=null,incident=null,input_version=input_version+1,restricted=restricted or :r,identity_hidden=identity_hidden or :r where org=:o and id=:i",
                 r=sensitive(n),
                 o=o,
                 i=gid,
