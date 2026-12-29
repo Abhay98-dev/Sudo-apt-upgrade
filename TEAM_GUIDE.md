@@ -2,6 +2,8 @@
 
 **Agentic AI Grievance Redressal System**
 
+See [the Member A update](docs/MEMBER_A.md) for migration 009, live policies, chat and escalation. The original guide below records the earlier baseline.
+
 29 December 2026 · Code reviewed at `03b5bd3` · Database migration `006` · Synthetic demonstration only
 
 > **The idea in 30 seconds**
