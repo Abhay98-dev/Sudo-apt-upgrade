@@ -161,6 +161,8 @@ def test_closed_page_sends_the_same_request(portal, arrived):
     page.get_by_role("button", name="Confirm and register").click()
     expect(page.get_by_text(WAITING, exact=False)).to_be_visible()
     assert len(cases()) == arrived
+    # Close the page first, or it can resend by itself as soon as the network returns.
+    page.goto("about:blank")
     page.context.set_offline(False)
     page.goto(PORTAL + "/new")
     expect(page.get_by_text("Report registered")).to_be_visible()
