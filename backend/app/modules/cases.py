@@ -428,7 +428,10 @@ def change(s, user, gid, body):
             )
             audit(s, o, gid, "feedback", u)
         elif a == "close":
+            from app.modules.task_gate import has_open_required_tasks
+
             check(st == "RESOLVED")
+            check(not has_open_required_tasks(s, o, gid), "Required tasks are still open")
             g = transition(s, g, "CLOSED", "SUCCEEDED", u)
         else:
             check(a == "reopen" and st in ("RESOLVED", "CLOSED") and n)

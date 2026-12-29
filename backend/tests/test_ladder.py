@@ -114,3 +114,38 @@ def test_pending_overdue(master):  # noqa: F811
     assert scan() == 1 and scan() == 0
     r = master().get(base + "/" + g["id"]).json()
     assert r["status"] == "AWAITING_CLARIFICATION" and r["level"] == 1
+
+
+def test_reopen_after_policy_change(master, monkeypatch):  # noqa: F811
+    from app.modules import task_gate
+
+    with db.begin() as s:
+        roster(
+            s,
+            settings.org_id,
+            Roster(uid=demo_id("ROADS"), department="Public Works Department", capacity=5),
+        )
+    c, officer = master(), master("ROADS")
+    g = confirm(c, draft(c, "C001", "Potholes / damaged roads")).json()
+    route = {
+        "category": "C001",
+        "officer": str(demo_id("ROADS")),
+        "priority": "HIGH",
+        "policy_version": 1,
+    }
+    assigned = act(master("reviewer"), g, "assign", route=route).json()
+    active = act(officer, assigned, "start").json()
+    resolved = act(officer, active, "resolve", note="Completed").json()
+    with monkeypatch.context() as mp:
+        mp.setattr(task_gate, "has_open_required_tasks", lambda s, org, gid: True)
+        assert act(c, resolved, "close").status_code == 409
+    closed = act(c, resolved, "close").json()
+    activate(master, 2)
+    with db.begin() as s:
+        seed_ladder(s, settings.org_id)
+    reopened = act(c, closed, "reopen", note="Still broken")
+    assert reopened.is_success, reopened.text
+    r = c.get(base + "/" + g["id"]).json()
+    assert r["status"] == "AWAITING_CLARIFICATION"
+    assert r["policy"]["generation"] == 2 and r["policy"]["missing"][0]["field_id"] == "landmark"
+    assert r["deadlines"][0]["prior_due"] == resolved["due"]

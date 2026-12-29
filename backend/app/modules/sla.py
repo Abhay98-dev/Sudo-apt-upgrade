@@ -11,8 +11,8 @@ from app.modules.ladder import advance, now
 # Two loops per scan must end before the worker's 100 second soft limit in jobs.py.
 LOOP_SECONDS = 40
 WATCHED = """from grievances g join sla_rules r on r.org=g.org and r.category=g.category and r.priority=g.priority and r.version=g.policy_version
-    where g.due>now() and (scanned is null or scanned<now()-interval '5 minutes') and status in ('ASSIGNED','IN_PROGRESS')"""
-OVERDUE = """from grievances g where resolved is null and due<=now()
+    where g.due>:stamp and (scanned is null or scanned<:stamp-interval '5 minutes') and status in ('ASSIGNED','IN_PROGRESS')"""
+OVERDUE = """from grievances g where resolved is null and due<=:stamp
     and status not in ('RESOLVED','CLOSED') and not human_intervention_required"""
 
 
@@ -64,7 +64,7 @@ def each_case(name, cases, load, handle, failed=None):
     """Handle each case in its own transaction, so finished cases stay saved whatever happens next."""
     log = structlog.get_logger()
     with db() as s:
-        found = s.rows(cases.replace("now()", ":stamp"), stamp=now(s))
+        found = s.rows(cases, stamp=now(s))
     end = time.monotonic() + LOOP_SECONDS
     done = errors = 0
     for n, case in enumerate(found):
@@ -75,7 +75,7 @@ def each_case(name, cases, load, handle, failed=None):
         try:
             with db.begin() as s:
                 # Read again under a lock: another scan or a user may have changed the case.
-                g = s.one(load.replace("now()", ":stamp"), stamp=now(s), **key)
+                g = s.one(load, stamp=now(s), **key)
                 if g:
                     handle(s, g)
             done += bool(g)
@@ -86,7 +86,7 @@ def each_case(name, cases, load, handle, failed=None):
             log.error(f"{name} failed", gid=str(case["id"]), **describe(error))
             if failed:
                 with db.begin() as s:
-                    s.run(failed, **key)
+                    s.run(failed, stamp=now(s), **key)
     return done, errors
 
 
@@ -96,11 +96,11 @@ def scan():
     _, unwatched = each_case(
         "monitor",
         f"select g.org,g.id {WATCHED} order by scanned nulls first,due limit 50",
-        f"""select g.*,r.hours sla_hours,extract(epoch from due-now())/3600 remaining,1-extract(epoch from due-now())/(r.hours*3600) elapsed
+        f"""select g.*,:stamp as scan_time,r.hours sla_hours,extract(epoch from due-:stamp)/3600 remaining,1-extract(epoch from due-:stamp)/(r.hours*3600) elapsed
         {WATCHED} and g.org=:o and g.id=:i for update of g skip locked""",
         monitor,
         # Move a failing case to the back of the queue. The next attempt is in five minutes.
-        """update grievances set scanned=now() where (org,id) in
+        """update grievances set scanned=:stamp where (org,id) in
         (select org,id from grievances where org=:o and id=:i for update skip locked)""",
     )
     # A failed escalation keeps its level, so the next scan retries it.
@@ -109,7 +109,7 @@ def scan():
         f"select g.org,g.id {OVERDUE} order by last_escalation_failure nulls first,due limit 100",
         f"select g.* {OVERDUE} and g.org=:o and g.id=:i for update skip locked",
         escalate,
-        """update grievances set last_escalation_failure=now() where (org,id) in
+        """update grievances set last_escalation_failure=:stamp where (org,id) in
         (select org,id from grievances where org=:o and id=:i for update skip locked)""",
     )
     if unwatched or missed:

@@ -293,6 +293,14 @@
             "title": "Created",
             "type": "string"
           },
+          "deadlines": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Deadlines",
+            "type": "array"
+          },
           "due": {
             "anyOf": [
               {
@@ -336,6 +344,11 @@
             },
             "title": "History",
             "type": "array"
+          },
+          "human_intervention_required": {
+            "default": false,
+            "title": "Human Intervention Required",
+            "type": "boolean"
           },
           "id": {
             "format": "uuid",
@@ -827,6 +840,19 @@
           "department": {
             "title": "Department",
             "type": "string"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
           },
           "uid": {
             "format": "uuid",
