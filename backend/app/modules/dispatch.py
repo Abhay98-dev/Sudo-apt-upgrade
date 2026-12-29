@@ -1,7 +1,11 @@
-"""Loopback-only departmental integration. CSV channel IDs are opaque data."""
+"""Mock departmental integration. CSV channel IDs are opaque data.
+
+Settings only accept a loopback address or an approved HTTPS host as DISPATCH_URL.
+"""
 
 import json
 import secrets
+import ssl
 from typing import Literal
 from uuid import UUID
 
@@ -93,6 +97,17 @@ def receive(s: DB, body: Delivery, authorization: str = Header(), idempotency_ke
     return Receipt(id=idempotency_key, accepted=True)
 
 
+def department_client():
+    """Ignore proxy and certificate variables of the machine: this client sends MOCK_TOKEN."""
+    ca = settings.dispatch_ca_file
+    return httpx.Client(
+        verify=ssl.create_default_context(cafile=ca) if ca else True,
+        trust_env=False,
+        timeout=5,
+        follow_redirects=False,
+    )
+
+
 def dispatch(event):
     data = Delivery.model_validate(event["payload"]["delivery"])
     with span(data.trace, "department.http") as trace:
@@ -104,9 +119,9 @@ def dispatch(event):
             if g["restricted"] or g["identity_hidden"]:
                 trace["result"] = "suppressed"
                 check(False, "Suppressed restricted dispatch", 403)
-        with httpx.Client(trust_env=False, timeout=5, follow_redirects=False) as client:
+        with department_client() as client:
             r = client.post(
-                "http://127.0.0.1:8000/mock-api/work-orders",
+                settings.dispatch_url,
                 headers={
                     "Authorization": "Bearer " + settings.mock_token,
                     "Idempotency-Key": str(event["id"]),

@@ -1,11 +1,13 @@
+import ssl
 from uuid import UUID
 
-from pydantic import Field
+import httpx
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
+    model_config = SettingsConfigDict(env_file="../.env", extra="ignore", hide_input_in_errors=True)
     database_url: str = "postgresql://localhost/civic"
     migration_database_url: str = ""
     redis_url: str = "redis://127.0.0.1:6379/0"
@@ -35,6 +37,9 @@ class Settings(BaseSettings):
     gemini_read_timeout: float = Field(22, gt=0, le=40)
     provider_rpm: int = Field(60, ge=1)
     provider_concurrency: int = Field(2, ge=1, le=16)
+    dispatch_url: str = "http://127.0.0.1:8000/mock-api/work-orders"
+    dispatch_allowed_hosts: list[str] = []
+    dispatch_ca_file: str = ""
     category_threshold: float = Field(0.82, ge=0.5, le=1)
     crowd_threshold: int = Field(50, ge=1)
     duplicate_threshold: float = Field(0.85, ge=0.5, le=1)
@@ -51,6 +56,34 @@ class Settings(BaseSettings):
     preventive_fraction: float = Field(0.8, gt=0, lt=1)
     match_threshold: float = Field(0.65, gt=0, le=1)
     scan_seconds: int = Field(60, ge=5)
+
+    @model_validator(mode="after")
+    def trusted_dispatch_url(self):
+        """MOCK_TOKEN is sent to this address, so it must be this machine or an approved HTTPS host."""
+        try:
+            url = httpx.URL(self.dispatch_url)
+        except httpx.InvalidURL:
+            raise ValueError("DISPATCH_URL is not a valid URL") from None
+        local = url.host in {"127.0.0.1", "localhost", "::1"}
+        approved = url.host in {host.lower() for host in self.dispatch_allowed_hosts}
+        if not ((url.scheme == "http" and local) or (url.scheme == "https" and approved)):
+            raise ValueError(
+                "DISPATCH_URL must be http on this machine, or https on a host in DISPATCH_ALLOWED_HOSTS"
+            )
+        if url.userinfo or url.query or url.fragment:
+            raise ValueError("DISPATCH_URL must not contain credentials, a query or a fragment")
+        return self
+
+    @model_validator(mode="after")
+    def readable_dispatch_ca(self):
+        if self.dispatch_ca_file:
+            try:
+                ssl.create_default_context(cafile=self.dispatch_ca_file)
+            except OSError:
+                raise ValueError(
+                    "DISPATCH_CA_FILE is not a readable PEM certificate file"
+                ) from None
+        return self
 
 
 settings = Settings()

@@ -372,7 +372,7 @@ The intended split is **Vercel** for the React portal, **Oracle VM** for the API
 
 1. Test the backend image on the target architecture. Configure a supervised service stack, persistent Redis, restart policies, health checks, logs and a writable Beat schedule. The development Compose file is for local services.
 2. Run migrations with an operator account. Reapply [runtime grants](infrastructure/grants.sql) for split roles. Verify migration 006, vector counts and permission boundaries. The old receipt constraint still needs operator validation after confirming zero orphans.
-3. Keep database, Redis, admin infrastructure and internal receiver private. Terminate HTTPS at the proxy. The mock dispatcher calls `127.0.0.1:8000`, so the API and worker need compatible networking and the same private token. Separate container loopbacks cannot reach one another by default.
+3. Keep database, Redis, admin infrastructure and internal receiver private. Terminate HTTPS at the proxy. The mock dispatcher calls `127.0.0.1:8000`, so the API and worker need compatible networking and the same private token. Separate container loopbacks cannot reach one another by default. For separate hosts, use an https `DISPATCH_URL` and list its host name in `DISPATCH_ALLOWED_HOSTS`.
 4. Configure exact frontend origins, Supabase redirects and the HTTPS API origin. Rebuild the frontend. Never copy a developer's private environment into a public build.
 5. Verify sign-in, upload isolation, all four roles, worker restarts, replay, provider failure handling, backups and restoration in staging. Use [Deployment](docs/DEPLOYMENT.md) for the operator sequence.
 

@@ -17,7 +17,9 @@ def evaluate():
     expected = Counter()
     predicted = Counter()
     hits = queries = routes = 0
-    for lang, text, label in json.loads(Path("../datasets/evaluation.json").read_text()):
+    for lang, text, label in json.loads(
+        Path("../datasets/evaluation.json").read_text(encoding="utf-8")
+    ):
         category = "SENSITIVE"
         if not sensitive(text):
             result = analyze(text, list(categories), [])

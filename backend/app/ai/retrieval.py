@@ -41,7 +41,7 @@ def search(s, org, category, v):
 
 def ingest(path, with_vectors):
     org = settings.org_id
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
         h = Historical.model_validate_json(line)
         if sensitive(h.description + h.outcome):
             continue

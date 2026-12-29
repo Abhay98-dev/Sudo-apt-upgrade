@@ -50,7 +50,12 @@ def sanitize(content, mime):
                 422,
             )
             dest = BytesIO()
-            image.convert("RGB").save(dest, format=image.format)
+            fmt = image.format
+            if image.has_transparency_data:
+                rgba = image.convert("RGBA")
+                image = Image.new("RGB", rgba.size, "white")
+                image.paste(rgba, mask=rgba.getchannel("A"))
+            image.convert("RGB").save(dest, format=fmt)
             check(dest.tell() <= 8_000_000, "Image too large", 422)
             return dest.getvalue()
         except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
