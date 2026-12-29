@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     gemini_read_timeout: float = Field(22, gt=0, le=40)
     provider_rpm: int = Field(60, ge=1)
     provider_concurrency: int = Field(2, ge=1, le=16)
+    dispatch_url: str = "http://127.0.0.1:8000/mock-api/work-orders"
     category_threshold: float = Field(0.82, ge=0.5, le=1)
     crowd_threshold: int = Field(50, ge=1)
     duplicate_threshold: float = Field(0.85, ge=0.5, le=1)

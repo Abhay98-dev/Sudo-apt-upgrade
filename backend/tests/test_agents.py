@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import socket
 import time
 from pathlib import Path
 from threading import Thread
@@ -287,8 +288,14 @@ def test_workorder(master, monkeypatch):
     scan()
     with db() as s:
         assert s.one("select count(*) n from escalations where level=0")["n"] == 1
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=8000, log_level="warning"))
-    thread = Thread(target=server.run, daemon=True)
+    sock = socket.create_server(("127.0.0.1", 0))
+    monkeypatch.setattr(
+        settings,
+        "dispatch_url",
+        f"http://127.0.0.1:{sock.getsockname()[1]}/mock-api/work-orders",
+    )
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     try:
         for _ in range(50):

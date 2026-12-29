@@ -1,3 +1,5 @@
+import structlog
+
 from app.core.database import db
 from app.modules.common import audit, emit
 
@@ -33,10 +35,21 @@ def scan():
 
     with db.begin() as s:
         pending = s.rows(
-            """select g.*,r.hours sla_hours,extract(epoch from due-now())/3600 remaining,1-extract(epoch from due-now())/(r.hours*3600) elapsed from grievances g join sla_rules r on r.org=g.org and r.category=g.category and r.priority=g.priority and r.version=g.policy_version where g.due>now() and (scanned is null or scanned<now()-interval '5 minutes' or not exists(select 1 from escalations e where e.org=g.org and e.gid=g.id and e.due=g.due and e.level=0)) and status in ('ASSIGNED','IN_PROGRESS') order by scanned nulls first,due limit 50 for update of g skip locked"""
+            """select g.*,r.hours sla_hours,extract(epoch from due-now())/3600 remaining,1-extract(epoch from due-now())/(r.hours*3600) elapsed from grievances g join sla_rules r on r.org=g.org and r.category=g.category and r.priority=g.priority and r.version=g.policy_version where g.due>now() and (scanned is null or scanned<now()-interval '5 minutes') and status in ('ASSIGNED','IN_PROGRESS') order by scanned nulls first,due limit 50 for update of g skip locked"""
         )
         for g in pending:
-            monitor(s, g)
+            try:
+                with s.begin_nested():
+                    monitor(s, g)
+            except Exception as error:  # noqa: BLE001 - one failed case must not stop the scan
+                s.run(
+                    "update grievances set scanned=now() where org=:o and id=:i",
+                    o=g["org"],
+                    i=g["id"],
+                )
+                structlog.get_logger().error(
+                    "monitor failed", gid=str(g["id"]), error=type(error).__name__
+                )
         rows = s.rows(
             """select *,case when due<now()-interval '1 day' then 2 else 1 end target from grievances where resolved is null and due<=now() and status in ('ASSIGNED','IN_PROGRESS') and level<case when due<now()-interval '1 day' then 2 else 1 end order by due limit 100 for update skip locked"""
         )

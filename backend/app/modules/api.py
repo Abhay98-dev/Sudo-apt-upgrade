@@ -62,8 +62,9 @@ def act(s: DB, user: User, gid: UUID, body: Action):
         return cases.change(s, user, gid, body)
     except HTTPException:
         s.rollback()
-        audit(s, user.org, gid, "denied", user.uid, action=body.action)
-        s.commit()
+        if s.one("select 1 from grievances where org=:o and id=:g", o=user.org, g=gid):
+            audit(s, user.org, gid, "denied", user.uid, action=body.action)
+            s.commit()
         raise
 
 

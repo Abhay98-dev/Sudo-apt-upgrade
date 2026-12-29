@@ -34,6 +34,8 @@ def project(g, actor):
     if actor.role != "citizen":
         fields += " officer policy_version"
     data = {k: g[k] for k in fields.split()}
+    if actor.role == "citizen":
+        data.update(estimate=None, incident=None)
     if actor.role != "citizen" and g["intake"]:
         data["extracted"] = {
             k: g["intake"].get(k)

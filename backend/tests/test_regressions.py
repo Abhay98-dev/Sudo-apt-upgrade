@@ -1,0 +1,152 @@
+import json
+from io import BytesIO
+from uuid import uuid4
+
+import pytest
+from PIL import Image
+from test_agents import confirm, draft, master, run  # noqa: F401
+from test_cases import base
+
+from app.ai import monitor
+from app.ai.agents import PredictiveIntelligence
+from app.ai.retrieval import ingest
+from app.core.database import db
+from app.modules.common import sensitive
+from app.modules.media import sanitize
+from app.modules.sla import scan
+
+
+def assigned(c):
+    g = confirm(c, draft(c)).json()["id"]
+    run("analyze")
+    with db() as s:
+        row = s.one("select status,scanned from grievances where id=:i", i=g)
+    assert row["status"] == "ASSIGNED"
+    return g
+
+
+def count_calls(monkeypatch):
+    calls = []
+    real = monitor.monitor
+    monkeypatch.setattr(monitor, "monitor", lambda s, g: calls.append(str(g["id"])) or real(s, g))
+    return calls
+
+
+@pytest.mark.parametrize(
+    "text", ["The minor canal is leaking", "minor road damage", "Minor irrigation channel blocked"]
+)
+def test_minor_infrastructure_is_not_sensitive(text):
+    assert not sensitive(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["a minor girl was hurt", "a minor was hurt", "children abused", "A MINOR."]
+)
+def test_minor_person_stays_sensitive(text):
+    assert sensitive(text)
+
+
+def test_citizen_cannot_read_internal_estimate(master):  # noqa: F811
+    g = assigned(master())
+    with db() as s:
+        row = s.one("select estimate,incident from grievances where id=:i", i=g)
+    assert row["estimate"] and row["incident"]
+    seen = master().get(base + "/" + g).json()
+    assert seen["estimate"] is None and seen["incident"] is None
+    seen = master("admin").get(base + "/" + g).json()
+    assert seen["estimate"] and seen["incident"]
+
+
+def test_only_real_cases_get_denied_audit(master):  # noqa: F811
+    unknown = str(uuid4())
+    g = confirm(master(), draft(master())).json()["id"]
+    body = {"action": "assign", "version": 1}
+    r = master().post(f"{base}/{unknown}/actions", json=body)
+    assert r.status_code == 404, r.text
+    r = master("other").post(f"{base}/{g}/actions", json=body)
+    assert r.is_client_error, r.text
+    with db() as s:
+        denied = s.rows("select target from audit_logs where event='denied'")
+    assert [str(r["target"]) for r in denied] == [g]
+
+
+def test_one_failed_monitor_does_not_stop_the_scan(master, monkeypatch):  # noqa: F811
+    c = master()
+    bad = assigned(c)
+    good = confirm(c, draft(c)).json()["id"]
+    with db.begin() as s:
+        s.run(
+            """update grievances g set officer=b.officer,status='ASSIGNED',priority=b.priority,
+            category=b.category,policy_version=b.policy_version from grievances b
+            where b.id=:b and g.id=:g""",
+            b=bad,
+            g=good,
+        )
+        s.run("update grievances set scanned=null,due=now()+interval '10 minutes'")
+    real = monitor.monitor
+
+    def flaky(s, g):
+        if str(g["id"]) == bad:
+            s.run("select 1/0")
+        return real(s, g)
+
+    monkeypatch.setattr(monitor, "monitor", flaky)
+    scan()
+    with db() as s:
+        warned = s.rows("select gid from escalations where level=0")
+        waiting = s.one("select count(*) n from grievances where scanned is null")["n"]
+    assert [str(r["gid"]) for r in warned] == [good]
+    assert waiting == 0
+
+
+def test_unwarned_case_waits_five_minutes(master, monkeypatch):  # noqa: F811
+    assigned(master())
+    with db.begin() as s:
+        s.run("update grievances set scanned=null")
+    monkeypatch.setattr(PredictiveIntelligence, "prevent", lambda *a: False)
+    calls = count_calls(monkeypatch)
+    scan()
+    scan()
+    assert len(calls) == 1
+    with db.begin() as s:
+        s.run("update grievances set scanned=now()-interval '6 minutes'")
+    scan()
+    assert len(calls) == 2
+
+
+def test_assignment_clears_the_last_scan(master):  # noqa: F811
+    c = master()
+    g = confirm(c, draft(c)).json()["id"]
+    with db.begin() as s:
+        s.run("update grievances set scanned=now() where id=:i", i=g)
+    run("analyze")
+    with db() as s:
+        row = s.one("select status,scanned from grievances where id=:i", i=g)
+    assert row["status"] == "ASSIGNED" and row["scanned"] is None
+
+
+def test_transparent_image_gets_white_background():
+    f = BytesIO()
+    Image.new("RGBA", (4, 4), (0, 0, 0, 0)).save(f, "PNG")
+    clean = Image.open(BytesIO(sanitize(f.getvalue(), "image/png")))
+    assert clean.format == "PNG" and clean.getpixel((0, 0)) == (255, 255, 255)
+
+
+def test_history_is_read_as_utf8(portal, tmp_path):
+    portal()
+    text = "रस्त्यावर मोठा खड्डा"
+    case = str(uuid4())
+    path = tmp_path / "history.jsonl"
+    row = {
+        "id": case,
+        "category": "ROADS",
+        "description": text,
+        "outcome": "दुरुस्ती पूर्ण",
+        "hours": 4,
+        "source": "SYNTHETIC",
+    }
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    ingest(path, False)
+    with db() as s:
+        saved = s.one("select description from historical_cases where id=:i", i=case)
+    assert saved["description"] == text

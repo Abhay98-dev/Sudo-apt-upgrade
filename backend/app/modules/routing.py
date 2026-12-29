@@ -279,7 +279,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
     )
     s.run(
         """update grievances set incident=:k,officer=:u,category=:c,priority=:p,policy_version=:v,estimate=cast(:forecast as jsonb),
-    due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
+    scanned=null,due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
     from sla_rules r where grievances.org=:o and grievances.id=:i and r.org=:o and r.category=:c and r.priority=:p and r.version=:v""",
         o=o,
         i=i,

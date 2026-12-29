@@ -106,7 +106,7 @@ def dispatch(event):
                 check(False, "Suppressed restricted dispatch", 403)
         with httpx.Client(trust_env=False, timeout=5, follow_redirects=False) as client:
             r = client.post(
-                "http://127.0.0.1:8000/mock-api/work-orders",
+                settings.dispatch_url,
                 headers={
                     "Authorization": "Bearer " + settings.mock_token,
                     "Idempotency-Key": str(event["id"]),
