@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   ChartColumn,
   BookOpen,
+  MessageCircle,
   ClipboardCheck,
   LockKeyhole,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import { type Actor, type Notice, auth, cache, useData } from "./services/api";
 import { Button } from "./components/ui/button";
 import City from "./components/City";
 const Intake = lazy(() => import("./pages/Intake"));
+const Chat = lazy(() => import("./pages/Chat"));
 import { Queue, CaseView, InboxPage, Reviews } from "./pages/Cases";
 const Admin = lazy(() => import("./pages/Admin"));
 const Policies = lazy(() => import("./pages/Policies"));
@@ -232,10 +234,16 @@ function Portal({ email }: { email?: string }) {
             {t(citizen ? "My reports" : "Work queue")}
           </NavLink>
           {citizen && (
-            <NavLink to="/new">
-              <Plus />
-              {t("New report")}
-            </NavLink>
+            <>
+              <NavLink to="/chat">
+                <MessageCircle />
+                {t("Chat")}
+              </NavLink>
+              <NavLink to="/new">
+                <Plus />
+                {t("New report")}
+              </NavLink>
+            </>
           )}
           {me.role === "reviewer" && (
             <NavLink to="/reviews">
@@ -273,6 +281,7 @@ function Portal({ email }: { email?: string }) {
               <Route path="/case/:id" element={<CaseView me={me} />} />
               <Route path="/notifications" element={<InboxPage />} />
               {citizen && <Route path="/new" element={<Intake />} />}
+              {citizen && <Route path="/chat" element={<Chat />} />}
               {me.role === "reviewer" && (
                 <Route path="/reviews" element={<Reviews />} />
               )}

@@ -37,6 +37,7 @@ broker = redis.Redis.from_url(
 counts = Counter()
 guard = Lock()
 slots = asyncio.Semaphore(16)
+ai_slots = asyncio.Semaphore(4)
 
 
 def limit(key, maximum):
@@ -98,8 +99,10 @@ async def track(request: Request, call_next):
     request.state.id = str(uuid4())
     start = time.monotonic()
     try:
-        if request.url.path.startswith(("/api/", "/mock-api/")):
-            await run_in_threadpool(limit, request.client.host if request.client else "local", 600)
+        path = request.url.path.rstrip("/")
+        health = path in {"/health", "/health/live", "/health/ready"}
+        ai_request = False
+        if path.startswith(("/api/", "/mock-api/")):
             length = request.headers.get("content-length", "0")
             if not length.isdecimal() or len(length) > 10:
                 raise HTTPException(400, "Invalid length")
@@ -112,8 +115,26 @@ async def track(request: Request, call_next):
                 8500000 if request.method == "PUT" else 64000
             ):
                 raise HTTPException(413, "Request too large")
-        async with slots:
+            if request.method == "POST" and path in {"/api/v1/drafts", "/api/v1/uploads/sign"}:
+                try:
+                    payload = await request.json()
+                except (ValueError, UnicodeError):
+                    raise HTTPException(400, "Invalid JSON") from None
+                if isinstance(payload, dict):
+                    ai_request = bool(
+                        payload.get("allow_ai" if path.endswith("drafts") else "consent")
+                    )
+            host = request.client.host if request.client else "local"
+            await run_in_threadpool(
+                limit,
+                f"ai:{host}" if ai_request else host,
+                settings.ai_request_rpm if ai_request else 600,
+            )
+        if health:
             response = await call_next(request)
+        else:
+            async with ai_slots if ai_request else slots:
+                response = await call_next(request)
     except HTTPException as exc:
         response = error(request, exc.status_code, exc.detail)
     except Exception as exc:  # noqa: BLE001 - final failure boundary records a safe error code

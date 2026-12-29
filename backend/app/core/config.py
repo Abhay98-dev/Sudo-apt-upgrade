@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     provider_timeout: float = Field(12, gt=0, le=60)
     gemini_read_timeout: float = Field(22, gt=0, le=40)
+    ai_request_rpm: int = Field(30, ge=1, le=600)
     provider_rpm: int = Field(60, ge=1)
     provider_concurrency: int = Field(2, ge=1, le=16)
     dispatch_url: str = "http://127.0.0.1:8000/mock-api/work-orders"
