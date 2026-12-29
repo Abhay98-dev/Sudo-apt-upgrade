@@ -1,3 +1,4 @@
+import { OfficerLevels } from "../components/OfficerLevels";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, cache, useData } from "../services/api";
@@ -119,6 +120,7 @@ export default function Policies() {
           )}
         </section>
       )}
+      <OfficerLevels />
     </div>
   );
 }

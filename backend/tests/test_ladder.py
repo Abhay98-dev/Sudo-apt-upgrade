@@ -1,0 +1,116 @@
+from datetime import timedelta
+
+import pytest
+from pydantic import ValidationError
+from test_agents import confirm, draft, master, run  # noqa: F401
+from test_cases import act, base
+from test_policy import activate
+
+from app.core.config import Settings
+from app.core.database import db, settings
+from app.member_demo import seed_ladder
+from app.modules.registry import Roster, roster
+from app.modules.sla import scan
+from app.seed import demo_id
+
+
+def test_production_clock():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, app_env="production", app_time_offset_seconds=10)
+    assert (
+        Settings(_env_file=None, app_env="demo", app_time_offset_seconds=10).app_time_offset_seconds
+        == 10
+    )
+
+
+def test_dispute_sla(master, monkeypatch):  # noqa: F811
+    for n in (2, 3, 4):
+        activate(master, n)
+    org = settings.org_id
+    with db.begin() as s:
+        for level, label in enumerate(["ROADS", "WATER", "GARBAGE"]):
+            roster(
+                s,
+                org,
+                Roster(
+                    uid=demo_id(label), tier=level, department="Road Inspection Cell", capacity=5
+                ),
+            )
+    g = confirm(master(), draft(master(), "C001", "Potholes / damaged roads")).json()
+    path = base + "/" + g["id"]
+    monkeypatch.setattr(settings, "ai_enabled", False)
+    r = master().post(
+        path + "/policy-answers",
+        json={
+            "version": g["version"],
+            "answers": {"access_blocked": False, "landmark": "Town square", "days_seen": 1},
+        },
+    )
+    assert r.is_success, r.text
+    rev = master("reviewer").get("/api/v1/reviews").json()[0]
+    r = master("reviewer").post(
+        "/api/v1/reviews/" + rev["id"] + "/decision",
+        json={
+            "version": 1,
+            "comment": "Confirmed policy",
+            "decision": "modify",
+            "route": {
+                "category": "C001",
+                "officer": str(demo_id("ROADS")),
+                "priority": "HIGH",
+                "policy_version": 4,
+            },
+        },
+    )
+    assert r.is_success, r.text
+    c = master("ROADS")
+    active = act(c, c.get(path).json(), "start").json()
+    assert act(c, active, "resolve", note="No photos").status_code == 422
+    with db.begin() as s:
+        for user, gid in [("citizen", g["id"]), ("ROADS", None)]:
+            proof = s.one(
+                """insert into attachments(org,owner_id,gid,mime,size,verified)
+            values(:o,:u,:i,'image/png',64,true) returning id""",
+                o=org,
+                u=demo_id(user),
+                i=gid,
+            )["id"]
+    resolved = act(c, active, "resolve", note="Repaired", evidence=str(proof)).json()
+    assert resolved["status"] == "RESOLVED"
+    reply = act(master(), resolved, "reopen", note="Still broken")
+    assert reply.is_success, reply.text
+    assert act(master(), resolved, "reopen", note="Repeat").status_code == 409
+    run("notify")
+    assert any(
+        n["message"] == "FORMER_REOPENED" and not n["gid"]
+        for n in master("ROADS").get("/api/v1/notifications").json()
+    )
+    assert master("ROADS").get(path).status_code == 404
+    assert master("WATER").get(path).json()["status"] == "ASSIGNED"
+    assert scan() == 0
+    monkeypatch.setattr(settings, "app_time_offset_seconds", 13 * 3600)
+    assert scan() == 1 and scan() == 0
+    current = master("GARBAGE").get(path).json()
+    assert current["tracking_id"] == g["tracking_id"] and current["level"] == 2
+    assert len(current["attachments"]) == 2
+    assert [a["reason"] for a in current["deadlines"]] == ["dispute", "overdue"]
+    with db() as s:
+        rows = s.rows("select * from deadline_history order by created")
+        assert rows[0]["note"] == "Still broken"
+        assert rows[0]["due"] - rows[0]["created"] == timedelta(hours=12)
+        assert rows[1]["due"] - rows[1]["created"] == timedelta(hours=6)
+        assert s.one("select count(*) n from assignments where ended is null")["n"] == 1
+    monkeypatch.setattr(settings, "app_time_offset_seconds", 20 * 3600)
+    assert scan() == 1 and scan() == 0
+    assert master("reviewer").get(path).json()["human_intervention_required"]
+
+
+def test_pending_overdue(master):  # noqa: F811
+    activate(master, 2)
+    g = confirm(master(), draft(master(), "C001", "Potholes / damaged roads")).json()
+    with db.begin() as s:
+        assert seed_ladder(s, settings.org_id) == 84
+        s.run("update grievances set due=now()-interval '3 days'")
+    assert scan() == 1 and scan() == 0
+    r = master().get(base + "/" + g["id"]).json()
+    assert r["status"] == "AWAITING_CLARIFICATION" and r["level"] == 1

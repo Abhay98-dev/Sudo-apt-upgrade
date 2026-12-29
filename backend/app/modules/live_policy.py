@@ -185,6 +185,8 @@ def answer(s: DB, user: User, gid: UUID, body: Answers):
     merged = {**g["policy_answers"], **body.answers}
     p = resolve(m, g["intake"].get("taluka"), g["created"], merged)
     check(not any(q["field_id"] in body.answers for q in p["missing"]), "Check your answers", 422)
+    if g["officer"]:
+        detach(s, g)
     updated = bind(s, g, m, merged)
     if not updated["policy_pending"]:
         if (

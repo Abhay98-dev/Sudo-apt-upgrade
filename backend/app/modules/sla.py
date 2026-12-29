@@ -6,14 +6,14 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 
 from app.core.database import db
-from app.modules.common import audit, emit
+from app.modules.ladder import advance, now
 
 # Two loops per scan must end before the worker's 100 second soft limit in jobs.py.
 LOOP_SECONDS = 40
 WATCHED = """from grievances g join sla_rules r on r.org=g.org and r.category=g.category and r.priority=g.priority and r.version=g.policy_version
     where g.due>now() and (scanned is null or scanned<now()-interval '5 minutes') and status in ('ASSIGNED','IN_PROGRESS')"""
-TARGET = "case when due<now()-interval '1 day' then 2 else 1 end"
-OVERDUE = f"from grievances g where resolved is null and due<=now() and status in ('ASSIGNED','IN_PROGRESS') and level<{TARGET}"
+OVERDUE = """from grievances g where resolved is null and due<=now()
+    and status not in ('RESOLVED','CLOSED') and not human_intervention_required"""
 
 
 class ScanFailed(RuntimeError):
@@ -46,23 +46,7 @@ def estimate(s, org, category, priority, load):
 
 
 def escalate(s, g):
-    from app.modules.dispatch import schedule
-
-    o, i = g["org"], g["id"]
-    for level in range(g["level"] + 1, g["target"] + 1):
-        if s.one(
-            "insert into escalations(org,gid,level,due) values(:o,:g,:l,:d) on conflict do nothing returning level",
-            o=o,
-            g=i,
-            l=level,
-            d=g["due"],
-        ):
-            audit(s, o, i, "overdue", level=level)
-            schedule(s, g, "GRIEVANCE_ESCALATED", level)
-            emit(s, o, i, "notify", message="OVERDUE", recipient=g["officer"])
-            emit(s, o, i, "notify", message="OVERDUE", recipient=g["citizen"])
-            emit(s, o, i, "notify", message="ESCALATED", role="reviewer")
-    s.run("update grievances set level=:l where org=:o and id=:g", o=o, g=i, l=g["target"])
+    advance(s, g)
 
 
 def describe(error):
@@ -80,7 +64,7 @@ def each_case(name, cases, load, handle, failed=None):
     """Handle each case in its own transaction, so finished cases stay saved whatever happens next."""
     log = structlog.get_logger()
     with db() as s:
-        found = s.rows(cases)
+        found = s.rows(cases.replace("now()", ":stamp"), stamp=now(s))
     end = time.monotonic() + LOOP_SECONDS
     done = errors = 0
     for n, case in enumerate(found):
@@ -91,7 +75,7 @@ def each_case(name, cases, load, handle, failed=None):
         try:
             with db.begin() as s:
                 # Read again under a lock: another scan or a user may have changed the case.
-                g = s.one(load, **key)
+                g = s.one(load.replace("now()", ":stamp"), stamp=now(s), **key)
                 if g:
                     handle(s, g)
             done += bool(g)
@@ -122,9 +106,11 @@ def scan():
     # A failed escalation keeps its level, so the next scan retries it.
     escalated, missed = each_case(
         "escalation",
-        f"select g.org,g.id {OVERDUE} order by due limit 100",
-        f"select g.*,{TARGET} target {OVERDUE} and g.org=:o and g.id=:i for update skip locked",
+        f"select g.org,g.id {OVERDUE} order by last_escalation_failure nulls first,due limit 100",
+        f"select g.* {OVERDUE} and g.org=:o and g.id=:i for update skip locked",
         escalate,
+        """update grievances set last_escalation_failure=now() where (org,id) in
+        (select org,id from grievances where org=:o and id=:i for update skip locked)""",
     )
     if unwatched or missed:
         # Every case has been tried and saved by now. Raising marks the job itself as failed.

@@ -183,7 +183,8 @@ class DecisionPolicy:
         eligible = [
             r
             for r in officers(s, c.org)
-            if r["available"]
+            if r["tier"] == 0
+            and r["available"]
             and r["department"] == policy["department"]
             and r["workload"] < r["capacity"]
             and (not policy["restricted"] or r["restricted"])

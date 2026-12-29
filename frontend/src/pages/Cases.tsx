@@ -1,3 +1,4 @@
+import { DeadlineHistory } from "../components/DeadlineHistory";
 import { PolicyDetails } from "../components/PolicyDetails";
 import { Timeline, Technical, ReportBody } from "../components/CaseParts";
 import {
@@ -572,6 +573,7 @@ export function InboxPage() {
                 try {
                   await api("notifications/" + n.event + "/read", {});
                   cache.invalidateQueries();
+                  if (!n.gid) return;
                   navigate("/case/" + n.gid, {
                     state: { fromPortal: true, inbox: true },
                   });
@@ -696,6 +698,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     registry.data?.officers.filter(
       (o) =>
         o.available &&
+        o.tier === g.level &&
         o.department === policy?.department &&
         (!(g.restricted || policy?.restricted) || o.restricted) &&
         (incident || o.workload < o.capacity),
@@ -1074,6 +1077,7 @@ export function CaseView({ me }: { me: Actor }) {
         <div className="stack">
           <ReportBody g={g} />
           <PolicyDetails key={g.version} g={g} citizen={citizen} />
+          <DeadlineHistory g={g} />
           <Timeline history={g.history} />
           {!citizen && <Technical g={g} review={review} />}
         </div>

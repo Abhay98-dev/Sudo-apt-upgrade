@@ -60,15 +60,16 @@ def linkable(matches, asset, radius):
     )
 
 
-def officer_load(s, o, route, p, restricted):
+def officer_load(s, o, route, p, restricted, level=0):
     """Check the current roster before queuing a decision and again at execution."""
     officer = s.one(
         """select p.* from officer_profiles p join organization_memberships m using(org,uid)
-    where org=:o and uid=:u and m.active and role='officer' and department=:d and (not :r or m.restricted) for update of p""",
+    where org=:o and uid=:u and m.active and role='officer' and tier=:level and department=:d and (not :r or m.restricted) for update of p""",
         o=o,
         u=route.officer,
         d=p["department"],
         r=restricted,
+        level=level,
     )
     check(
         officer and officer["available"],
@@ -232,7 +233,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
             and shared["policy_version"] == p["version"],
             "Choose the active incident officer",
         )
-    load = officer_load(s, o, route, p, g["restricted"])
+    load = officer_load(s, o, route, p, g["restricted"], g["level"])
     if not shared:
         if p["radius"] and not g["restricted"]:
             point = s.one("select point from grievance_locations where org=:o and gid=:i", o=o, i=i)
@@ -281,12 +282,23 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
             k=inc,
             u=route.officer,
         )
+    if g["level"]:
+        check(actor and actor.role == "reviewer", "Escalations require a reviewer")
+        from datetime import timedelta
+
+        from app.modules.ladder import now
+
+        hours = live["escalation_hours"] if catalog else [24, 12]
+        if g["human_intervention_required"] and (not g["due"] or g["due"] <= now(s)):
+            deadline = now(s) + timedelta(hours=hours[g["level"] - 1])
+        else:
+            deadline = g["due"]
     forecast = (
         shared["estimate"] if shared else estimate(s, o, route.category, route.priority, load)
     )
     s.run(
         """update grievances set incident=:k,officer=:u,category=:c,priority=:p,policy_version=:v,estimate=cast(:forecast as jsonb),
-    effective_department=:dept,scanned=null,due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
+    human_intervention_required=false,effective_department=:dept,scanned=null,due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
     from sla_rules r where grievances.org=:o and grievances.id=:i and r.org=:o and r.category=:c and r.priority=:p and r.version=:v""",
         o=o,
         i=i,

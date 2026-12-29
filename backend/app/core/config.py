@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     auto_resolution: bool = False
     preventive_fraction: float = Field(0.8, gt=0, lt=1)
     match_threshold: float = Field(0.65, gt=0, le=1)
+    app_env: str = "production"
+    app_time_offset_seconds: int = Field(0, ge=0, le=365 * 86400)
+
+    @model_validator(mode="after")
+    def protect_clock(self):
+        if self.app_time_offset_seconds and self.app_env != "demo":
+            raise ValueError("Time simulation requires APP_ENV=demo")
+        return self
+
     scan_seconds: int = Field(60, ge=5)
 
     @model_validator(mode="after")

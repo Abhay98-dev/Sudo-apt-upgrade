@@ -12,10 +12,10 @@ router = APIRouter(prefix="/api/v1")
 @router.get("/notifications")
 def inbox(s: DB, user: User, offset: int = Query(0, ge=0)):
     return s.rows(
-        """select event,gid,message,case when not g.restricted then simulated end simulated,seen,n.created,count(*) filter(where not seen) over() unread
+        """select event,case when message='FORMER_REOPENED' then null else gid end gid,message,case when not g.restricted then simulated end simulated,seen,n.created,count(*) filter(where not seen) over() unread
      from notifications n join grievances g on n.org=g.org and n.gid=g.id
      where n.org=:o and n.uid=:u and ((:citizen and g.citizen=:u) or
-       ((not g.restricted or :allowed) and (:reviewer or (:officer and g.officer=:u))))
+       ((not g.restricted or :allowed) and (:reviewer or (:officer and (g.officer=:u or message='FORMER_REOPENED')))))
      order by n.created desc limit 25 offset :n""",
         o=user.org,
         u=user.uid,

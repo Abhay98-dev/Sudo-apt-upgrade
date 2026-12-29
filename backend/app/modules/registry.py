@@ -79,6 +79,24 @@ def configure(s, org, p: Policy, author=None, official=False):
 
 
 def roster(s, org, r: Roster):
+    current = s.one(
+        "select tier,department from officer_profiles where org=:o and uid=:u for update",
+        o=org,
+        u=r.uid,
+    )
+    if (
+        current
+        and (
+            (r.tier is not None and r.tier != current["tier"])
+            or r.department != current["department"]
+        )
+        and s.one(
+            "select 1 from assignments where org=:o and officer=:u and ended is null",
+            o=org,
+            u=r.uid,
+        )
+    ):
+        raise HTTPException(409, "Finish active assignments before changing levels or departments")
     if not s.one(
         """select 1 from organization_memberships m join departments d using(org)
     where org=:o and m.uid=:uid and role='officer' and active and d.name=:department and enabled""",
@@ -87,8 +105,8 @@ def roster(s, org, r: Roster):
     ):
         raise HTTPException(422, "Check officer and department")
     s.run(
-        """insert into officer_profiles(org,uid,department,available,capacity) values(:o,:uid,:department,:available,:capacity)
-    on conflict(org,uid) do update set department=:department,available=:available,capacity=:capacity""",
+        """insert into officer_profiles(org,uid,department,available,capacity,tier) values(:o,:uid,:department,:available,:capacity,coalesce(:tier,0))
+    on conflict(org,uid) do update set department=:department,available=:available,capacity=:capacity,tier=coalesce(:tier,officer_profiles.tier)""",
         o=org,
         **r.model_dump(),
     )
@@ -96,7 +114,7 @@ def roster(s, org, r: Roster):
 
 def officers(s, org):
     return s.rows(
-        """select p.uid,p.department,p.capacity,p.available,m.restricted,count(a.id) as workload from officer_profiles p
+        """select p.uid,p.tier,p.department,p.capacity,p.available,m.restricted,count(a.id) as workload from officer_profiles p
     join organization_memberships m using(org,uid) left join assignments a on p.org=a.org and p.uid=a.officer and a.ended is null
     where p.org=:o and m.active and m.role='officer' group by p.org,p.uid,m.restricted order by count(a.id),p.uid limit 200""",
         o=org,

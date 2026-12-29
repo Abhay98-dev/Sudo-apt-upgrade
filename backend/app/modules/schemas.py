@@ -70,6 +70,7 @@ class Policy(Input):
 
 
 class Roster(Input):
+    tier: int | None = Field(None, ge=0, le=2, strict=True)
     uid: UUID
     department: str
     capacity: int = Field(gt=0, le=500)
@@ -110,6 +111,8 @@ class Receipt(Summary):
 
 
 class Detail(Receipt):
+    human_intervention_required: bool = False
+    deadlines: list[dict] = Field(default_factory=list)
     policy: dict | None = None
     service_correction: dict | None = None
     work: dict | None = None

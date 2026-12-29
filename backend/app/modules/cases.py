@@ -230,6 +230,13 @@ def detail(s, user, gid):
             data["policy"] = public_policy(for_case(m, g))
             if user.role != "citizen" and not g["identity_hidden"]:
                 data["policy"]["answers"] = g["policy_answers"]
+    data["human_intervention_required"] = g["human_intervention_required"]
+    data["deadlines"] = s.rows(
+        """select reason,prior_level,level,prior_due,due,created,intervention
+        from deadline_history where org=:o and gid=:i order by created""",
+        o=user.org,
+        i=gid,
+    )
     data["history"] = history_page(s, user, g, 0)
     if user.role != "citizen" and g["identity_hidden"]:
         data.update(location=None, attachments=[], audit=[])
@@ -416,14 +423,9 @@ def change(s, user, gid, body):
             g = transition(s, g, "CLOSED", "SUCCEEDED", u)
         else:
             check(a == "reopen" and st in ("RESOLVED", "CLOSED") and n)
-            s.run(
-                """update grievances set input_version=input_version+1,incident=null,officer=null,due=null,level=0,resolved=null,estimate=null,restricted=restricted or :r, identity_hidden=identity_hidden or :r where org=:o and id=:i""",
-                o=o,
-                i=gid,
-                r=sensitive(n),
-            )
-            g = transition(s, g, "REOPENED", manual, u, n)
-            emit(s, o, gid, "notify", role="reviewer", message="REOPENED")
+            from app.modules.ladder import advance
+
+            g = advance(s, g, dispute=n, actor=u)
     if a in ("close", "reopen") or (a == "feedback" and st == "CLOSED"):
         from app.ai.learning import reconcile
 
