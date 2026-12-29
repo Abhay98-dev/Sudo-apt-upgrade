@@ -519,11 +519,151 @@ def test_semantic_intake_and_reuse(master, monkeypatch):
         },
     ).json()
     assert d["analysis"]["category"] == "C004" and d["analysis"]["method"] == "semantic"
+    assert d["analysis"]["confidence"] == pytest.approx(1)
     assert "vector" not in d
-    assert confirm(c, d).is_success
+    gid = confirm(c, d).json()["id"]
     run("analyze")
     assert len(calls) == 31
-    assert master("reviewer").get("/api/v1/reviews").json()[0]["evidence"]["history"]
+    assert c.get(base + "/" + gid).json()["status"] == "ASSIGNED"
+    assert not master("reviewer").get("/api/v1/reviews").json()
+
+
+def unit(i):
+    return [float(i == n) for n in range(768)]
+
+
+@pytest.fixture
+def lighting(master, monkeypatch):
+    """Label vectors for the whole catalog, with an electricity officer on duty."""
+    from app.catalog import index
+
+    def embedding(text, usage):
+        for words, i in [
+            ("Streetlight not working", 1),
+            ("lamp post", 1),
+            ("Exposed wire / electrical hazard", 2),
+            ("tingling", 2),
+        ]:
+            if words in text:
+                return unit(i)
+        return unit(0)
+
+    monkeypatch.setattr(providers, "embed", embedding)
+    index(30)
+    o = settings.org_id
+    with db.begin() as s:
+        rule = rules(s, o)["C009"]
+        assert rule["subcategory"] == "Streetlight not working"
+        roster(
+            s,
+            o,
+            Roster(
+                uid=demo_id("ELECTRICITY"), department=rule["responsible_department"], capacity=5
+            ),
+        )
+        s.run(
+            """insert into historical_case_embeddings select org,id,:m,cast(:v as vector)
+            from historical_cases where org=:o and category='C009'""",
+            o=o,
+            m=providers.space(),
+            v=str(unit(1)),
+        )
+    return master
+
+
+def described(c, text):
+    r = c.post(
+        "/api/v1/drafts",
+        json={
+            "report": {"text": text, "incident_location": pin},
+            "taluka": "Nanded",
+            "allow_ai": True,
+        },
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_semantic_match_assigns_streetlight(lighting, monkeypatch):
+    monkeypatch.setattr(providers, "analyze", lambda *_: pytest.fail("redundant text call"))
+    c = lighting()
+    d = described(c, "The lamp post near the market stays dark at night")
+    assert d["analysis"]["category"] == "C009" and d["analysis"]["method"] == "semantic"
+    assert d["analysis"]["confidence"] == pytest.approx(1)
+    gid = confirm(c, d).json()["id"]
+    run("analyze")
+    assert c.get(base + "/" + gid).json()["status"] == "ASSIGNED"
+    assert not lighting("reviewer").get("/api/v1/reviews").json()
+    with db() as s:
+        assert s.one("select 1 from assignments where ended is null")
+
+
+def test_semantic_match_keeps_protected_case_with_a_person(lighting):
+    c = lighting()
+    d = described(c, "The pole near the school gives a tingling feeling when touched")
+    a = d["analysis"]
+    # The score is high, yet the category itself still requires a person.
+    assert a["category"] == "C010" and a["method"] == "semantic" and a["confidence"] > 0.9
+    assert a["sensitive"] and a["identity_hidden"]
+    gid = confirm(c, d).json()["id"]
+    run("analyze")
+    assert c.get(base + "/" + gid).json()["status"] == "UNDER_REVIEW"
+    with db() as s:
+        assert not s.one("select 1 from assignments")
+
+
+def test_provider_suggestion_has_no_confidence(lighting, monkeypatch):
+    monkeypatch.setattr(
+        providers,
+        "analyze",
+        lambda *_: providers.Analysis(
+            language="en",
+            summary="Dark road",
+            category="C009",
+            severity="MEDIUM",
+            uncertain=False,
+            missing_fields=[],
+            sensitivity_flags=[],
+        ),
+    )
+    c = lighting()
+    # Equally close to every remaining label, so the lead is zero.
+    d = described(c, "It is very gloomy on our lane")
+    assert d["analysis"]["category"] == "C009" and d["analysis"]["method"] == "provider"
+    assert d["analysis"]["confidence"] == 0
+    gid = confirm(c, d).json()["id"]
+    run("analyze")
+    assert c.get(base + "/" + gid).json()["status"] == "UNDER_REVIEW"
+
+
+def test_semantic_cutoff(monkeypatch):
+    from app.ai.classification import accepted
+    from app.ai.evaluate_semantic import tally
+
+    monkeypatch.setattr(settings, "category_threshold", 0.82)
+    monkeypatch.setattr(settings, "category_margin", 0.08)
+
+    def hits(*scores):
+        return [{"code": f"C{i}", "score": x} for i, x in enumerate(scores)]
+
+    assert not accepted([])
+    assert accepted(hits(0.82)) and not accepted(hits(0.81))
+    assert accepted(hits(0.9, 0.8)) and not accepted(hits(0.9, 0.85))
+    monkeypatch.setattr(settings, "category_margin", 0.04)
+    assert accepted(hits(0.9, 0.85))
+
+    results = [
+        ({"category": "C0"}, hits(0.9, 0.1)),
+        ({"category": "C0"}, hits(0.5, 0.1)),
+        ({"category": "P"}, hits(0.9, 0.1)),
+        ({"category": None}, hits(0.4, 0.1)),
+    ]
+    assert tally(results, {"P"}) == {
+        "ordinary": 2,
+        "accepted": 1,
+        "wrong": 1,
+        "protected_as_ordinary": 1,
+    }
 
 
 def test_shared_lifecycle(master, monkeypatch):

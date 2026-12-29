@@ -7,7 +7,15 @@ from app.ai.telemetry import span
 from app.core.database import db, settings
 
 
+def accepted(hits):
+    """Trust the best label only when it is close enough and clearly ahead."""
+    if not hits or hits[0]["score"] < settings.category_threshold:
+        return False
+    return len(hits) == 1 or hits[0]["score"] - hits[1]["score"] >= settings.category_margin
+
+
 def rank(org, revision, text, correlation, cache):
+    """Return the accepted category code with its measured score, or None."""
     args = {"o": org, "r": revision, "m": providers.space()}
     with db() as s:
         missing = s.one(
@@ -34,12 +42,9 @@ def rank(org, revision, text, correlation, cache):
         cache["vector"] = vector
         if not hits:
             return None
-        top = hits[0]
-        metadata["confidence"] = top["score"]
-        if top["score"] >= settings.category_threshold and (
-            len(hits) == 1 or top["score"] - hits[1]["score"] >= 0.08
-        ):
-            return top["code"]
+        metadata["confidence"] = hits[0]["score"]
+        if accepted(hits):
+            return hits[0]["code"], min(1, hits[0]["score"])
     return None
 
 

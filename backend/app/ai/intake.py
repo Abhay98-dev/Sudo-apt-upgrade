@@ -134,6 +134,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
         )
         suggested = None
         flagged = False
+        similarity = 0
         method = "local" if strong else "manual"
         if org and master and not (state["private"] or suspected or turn.category or strong):
             candidate = suggest(clean(report.text), examples_for(org, master[k]["revision"]))
@@ -151,10 +152,9 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
             and not suspected
         )
         if allowed and org and cache is not None:
-            suggested = rank(
-                org, master[k]["revision"], clean(report.text)[:600], correlation, cache
-            )
-            if suggested:
+            hit = rank(org, master[k]["revision"], clean(report.text)[:600], correlation, cache)
+            if hit:
+                suggested, similarity = hit
                 method = "semantic"
         if allowed and not suggested:
             usage = []
@@ -237,7 +237,9 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                 language=state["language"],
                 category=cat,
                 taluka=area,
-                confidence=score if cat == k and strong else 0,
+                # A label or embedding match is measured. A provider or history guess is not,
+                # so it stays at 0 and a person checks it.
+                confidence=score if cat == k and strong else similarity,
                 sensitive=private,
                 identity_hidden=hidden,
                 missing=missing,
