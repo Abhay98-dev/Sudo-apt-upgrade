@@ -79,7 +79,11 @@ def advance(s, g, *, dispute="", actor=None):
     restricted = g["restricted"] or sensitive(dispute) or bool(policy and policy["protected"])
     waiting = g["policy_pending"] or bool(policy and policy["missing"])
     # An escalation is not authorization to bypass clarification or human review.
-    held = waiting or (not dispute and g["status"] not in ("ASSIGNED", "IN_PROGRESS"))
+    changed = bool(dispute and m and m["version"] != g["policy_version"])
+    review_change = changed and (restricted or policy["require_review"])
+    held = (
+        waiting or review_change or (not dispute and g["status"] not in ("ASSIGNED", "IN_PROGRESS"))
+    )
     top = current >= 2
     new = None if top else owner(s, o, department, level, restricted, g["officer"])
     intervention = top or new is None
@@ -119,11 +123,17 @@ def advance(s, g, *, dispute="", actor=None):
     updated = s.one(
         """update grievances set officer=:u,level=:level,due=:due,incident=null,
       resolved=null,estimate=null,scanned=null,human_intervention_required=:flag,
+      policy_version=:version,
+      intake=case when :changed then coalesce(intake,'{}'::jsonb) ||
+        jsonb_build_object('revision',cast(:revision as text)) else intake end,
       last_escalation_failure=null,restricted=:restricted,identity_hidden=identity_hidden or :hide,
       effective_department=:dept,policy_pending=:pending,input_version=input_version+:inc
       where org=:o and id=:i returning *""",
         **key,
         u=new,
+        changed=changed,
+        version=m["version"] if changed else g["policy_version"],
+        revision=m["revision"] if changed else None,
         level=level,
         due=due,
         flag=intervention,
@@ -145,6 +155,8 @@ def advance(s, g, *, dispute="", actor=None):
         message = f"Escalated to {TIERS[level]}"
     if waiting:
         status, processing = "AWAITING_CLARIFICATION", "WAITING_FOR_INPUT"
+    elif review_change:
+        status, processing = "REOPENED", "MANUAL_REQUIRED"
     elif held:
         status, processing = g["status"], g["processing_status"]
     elif not new:
@@ -158,6 +170,10 @@ def advance(s, g, *, dispute="", actor=None):
             **key,
             v=updated["version"],
         )
+    if review_change and not waiting:
+        from app.modules.live_policy import review
+
+        updated = review(s, updated, "Policy changed while resolved. Confirm the current route.")
     if new and status != "ASSIGNED":
         emit(s, o, i, "notify", message="ESCALATED", recipient=new)
     if not dispute:

@@ -94,7 +94,7 @@ class CaseMemory:
         ts_rank(to_tsvector('simple',h.description),plainto_tsquery('simple',:q)) lexical
         from precedents p join catalogs using(org,revision) join historical_cases h on h.org=p.org and h.id=p.case_id
         left join historical_case_embeddings e on e.org=h.org and e.id=h.id and e.model=:m
-        where p.org=:o and active and p.category=:c and (p.data->>'department_id')=(select dept from master where org=p.org and revision=p.revision and code=p.category)
+        where p.org=:o and active and p.category=:c
         UNION ALL
         (select 'LOCAL-'||l.ref::text,l.hours,'CITIZEN_CONFIRMED'::text,l.outcome,m.dept,
         coalesce(1-(l.embedding <=> cast(:v as vector)),0),

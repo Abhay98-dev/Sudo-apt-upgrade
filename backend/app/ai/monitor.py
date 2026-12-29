@@ -23,9 +23,10 @@ def monitor(s, g):
         )
         forecast = agent.at_deadline(forecast, g["sla_hours"], float(g["remaining"]))
         s.run(
-            "update grievances set estimate=cast(:e as jsonb),scanned=now() where org=:o and id=:i",
+            "update grievances set estimate=cast(:e as jsonb),scanned=:stamp where org=:o and id=:i",
             o=o,
             i=i,
+            stamp=g["scan_time"],
             e=forecast.model_dump_json(exclude_none=True),
         )
         return {"forecast": forecast}

@@ -242,3 +242,51 @@ def versions(s: DB, user: User):
         "select generation,revision,active,created from catalogs where org=:o order by created",
         o=user.org,
     )
+
+
+def needs_photo(s, g):
+    return g["status"] not in ("RESOLVED", "CLOSED") and not s.one(
+        """select 1 from attachments where org=:o and gid=:i and owner_id=:uid
+        and verified and mime like 'image/%'""",
+        o=g["org"],
+        i=g["id"],
+        uid=g["citizen"],
+    )
+
+
+class BeforePhoto(Input):
+    version: int
+    attachment: UUID
+
+
+@router.post("/grievances/{gid}/before-photo")
+def before_photo(s: DB, user: User, gid: UUID, body: BeforePhoto):
+    """Collect missing evidence without invalidating in-flight triage or review."""
+    user.require("citizen")
+    check_member(s, user)
+    read_master(s, user.org)
+    g = cases.get(s, user, gid, True)
+    m = rules(s, user.org).get(g["category"])
+    check(
+        g["version"] == body.version
+        and m
+        and m["version"] == g["policy_version"]
+        and m.get("evidence_mode") == "before_after"
+        and needs_photo(s, g),
+        "Refresh this case",
+    )
+    check(
+        s.one(
+            """update attachments set gid=:i where org=:o and owner_id=:uid and id=:a
+        and verified and gid is null and mime like 'image/%' returning id""",
+            o=user.org,
+            i=gid,
+            uid=user.uid,
+            a=body.attachment,
+        ),
+        "Verified photo required",
+        422,
+    )
+    audit(s, user.org, gid, "policy.before_photo", user.uid)
+    s.commit()
+    return {"saved": True}

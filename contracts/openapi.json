@@ -87,6 +87,62 @@
         "title": "Action",
         "type": "object"
       },
+      "Activation": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "pattern": "^V[234]$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "Activation",
+        "type": "object"
+      },
+      "Answers": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "additionalProperties": true,
+            "maxProperties": 32,
+            "title": "Answers",
+            "type": "object"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "answers"
+        ],
+        "title": "Answers",
+        "type": "object"
+      },
+      "BeforePhoto": {
+        "additionalProperties": false,
+        "properties": {
+          "attachment": {
+            "format": "uuid",
+            "title": "Attachment",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "attachment"
+        ],
+        "title": "BeforePhoto",
+        "type": "object"
+      },
       "Confirmation": {
         "additionalProperties": false,
         "properties": {
@@ -237,6 +293,14 @@
             "title": "Created",
             "type": "string"
           },
+          "deadlines": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Deadlines",
+            "type": "array"
+          },
           "due": {
             "anyOf": [
               {
@@ -280,6 +344,11 @@
             },
             "title": "History",
             "type": "array"
+          },
+          "human_intervention_required": {
+            "default": false,
+            "title": "Human Intervention Required",
+            "type": "boolean"
           },
           "id": {
             "format": "uuid",
@@ -333,6 +402,18 @@
           "original_text": {
             "title": "Original Text",
             "type": "string"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
           },
           "policy_version": {
             "anyOf": [
@@ -760,6 +841,19 @@
             "title": "Department",
             "type": "string"
           },
+          "tier": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
           "uid": {
             "format": "uuid",
             "title": "Uid",
@@ -870,6 +964,12 @@
             ],
             "title": "Language Hint",
             "type": "string"
+          },
+          "policy_answers": {
+            "additionalProperties": true,
+            "maxProperties": 32,
+            "title": "Policy Answers",
+            "type": "object"
           },
           "sensitive": {
             "default": false,
@@ -1215,6 +1315,66 @@
         "summary": "Configure"
       }
     },
+    "/api/v1/admin/policy-updates": {
+      "get": {
+        "operationId": "versions_api_v1_admin_policy_updates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Versions"
+      },
+      "post": {
+        "operationId": "activate_api_v1_admin_policy_updates_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Activation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Activate"
+      }
+    },
     "/api/v1/analytics/overview": {
       "get": {
         "operationId": "analytics_api_v1_analytics_overview_get",
@@ -1303,6 +1463,25 @@
     "/api/v1/departments": {
       "get": {
         "operationId": "registry_data_api_v1_departments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "gid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Gid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1311,6 +1490,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -1630,6 +1819,60 @@
         "summary": "Act"
       }
     },
+    "/api/v1/grievances/{gid}/before-photo": {
+      "post": {
+        "description": "Collect missing evidence without invalidating in-flight triage or review.",
+        "operationId": "before_photo_api_v1_grievances__gid__before_photo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Gid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeforePhoto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Before Photo"
+      }
+    },
     "/api/v1/grievances/{gid}/candidates": {
       "get": {
         "operationId": "matches_api_v1_grievances__gid__candidates_get",
@@ -1680,6 +1923,59 @@
           }
         ],
         "summary": "Matches"
+      }
+    },
+    "/api/v1/grievances/{gid}/policy-answers": {
+      "post": {
+        "operationId": "answer_api_v1_grievances__gid__policy_answers_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Gid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Answers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Answer"
       }
     },
     "/api/v1/grievances/{gid}/timeline": {
@@ -1990,6 +2286,58 @@
           }
         ],
         "summary": "Queue"
+      }
+    },
+    "/api/v1/policies/{code}": {
+      "get": {
+        "operationId": "preview_api_v1_policies__code__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "taluka",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Taluka",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview"
       }
     },
     "/api/v1/preferences": {

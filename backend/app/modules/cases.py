@@ -228,6 +228,10 @@ def detail(s, user, gid):
         m = rules(s, user.org).get(g["category"])
         if m and m["version"] == g["policy_version"]:
             data["policy"] = public_policy(for_case(m, g))
+            if user.role == "citizen" and m.get("evidence_mode") == "before_after":
+                from app.modules.live_policy import needs_photo
+
+                data["policy"]["needs_photo"] = needs_photo(s, g)
             if user.role != "citizen" and not g["identity_hidden"]:
                 data["policy"]["answers"] = g["policy_answers"]
     data["human_intervention_required"] = g["human_intervention_required"]
@@ -424,7 +428,10 @@ def change(s, user, gid, body):
             )
             audit(s, o, gid, "feedback", u)
         elif a == "close":
+            from app.modules.task_gate import has_open_required_tasks
+
             check(st == "RESOLVED")
+            check(not has_open_required_tasks(s, o, gid), "Required tasks are still open")
             g = transition(s, g, "CLOSED", "SUCCEEDED", u)
         else:
             check(a == "reopen" and st in ("RESOLVED", "CLOSED") and n)
