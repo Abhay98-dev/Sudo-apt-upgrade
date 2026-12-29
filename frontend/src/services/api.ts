@@ -35,6 +35,7 @@ export type Detail = Case & {
   service_correction?: { code: string; title: string };
   work?: { rationale?: string; refs?: string[]; delivery?: string };
   extracted?: {
+    language?: string;
     method?: string;
     sentiment?: string;
     confidence?: number;
@@ -47,6 +48,8 @@ export type Detail = Case & {
     identity_hidden: boolean;
     conflict: boolean;
   };
+  language: string;
+  resolved?: string | null;
   original_text: string;
   version: number;
   officer?: string;
@@ -134,6 +137,7 @@ export type Review = {
   };
   evidence: {
     priority?: string;
+    category?: string;
     policy?: number;
     recommendation?: string;
     department?: string;
@@ -216,10 +220,3 @@ export async function upload(file: Blob, consent = false) {
   await api("uploads/" + id, file);
   return id;
 }
-export const date = (timestamp: string) =>
-  new Date(timestamp).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-export const label = (value: string) =>
-  value.replaceAll("_", " ").toLowerCase();

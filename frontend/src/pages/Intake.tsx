@@ -4,6 +4,8 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { PageHeader, ErrorState, Skeleton } from "../components/Shared";
+import { plain } from "../services/format";
 import { Button } from "../components/ui/button";
 import { api, useData, upload, cache, type Detail } from "../services/api";
 import { useLocationFix } from "../components/useLocationFix";
@@ -338,8 +340,13 @@ export default function Intake() {
               version: current.version,
             })
           : await api<Detail>("grievances", payload, attempt.current.key);
-      cache.invalidateQueries();
-      navigate("/case/" + g.id, { state: { submitted: true } });
+      // Confirmation returned a receipt. Do not make the user wait for the
+      // subsequent detail request or refresh unrelated profile/catalog data.
+      navigate("/case/" + g.id, { state: { submitted: g.tracking_id } });
+      void cache.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          /^(grievances\/me|notifications)(\?|$)/.test(String(queryKey[0])),
+      });
     } catch (e) {
       show(String(e));
     } finally {
@@ -348,7 +355,11 @@ export default function Intake() {
   });
   return (
     <>
-      <h2>{t("New report")}</h2>
+      <PageHeader
+        title={t("New report")}
+        subtitle={t("Check your report before registration")}
+      />
+      {catalog.isLoading && <Skeleton />}
       <form className="panel stack intake-form" onSubmit={submit}>
         <label>
           {t("Describe the issue")}
@@ -361,7 +372,7 @@ export default function Intake() {
             )}
           />
         </label>
-        {errors.text && <p role="alert">5–5000</p>}
+        {errors.text && <p role="alert">{t("Enter 5 to 5000 characters.")}</p>}
         <div className="hint">
           <label className="actions">
             <ShieldCheck size={18} />
@@ -379,14 +390,14 @@ export default function Intake() {
             <label>
               {t("Service")}
               <select
-                aria-label="Service"
+                aria-label={t("Service")}
                 value={category}
                 onChange={(e) => pick(e.target.value)}
               >
-                <option value="">Identify from description</option>
+                <option value="">{t("Identify from description")}</option>
                 {catalog.data?.map((c) => (
                   <option key={c.code} value={c.code}>
-                    {c.code} · {c.name}
+                    {t(c.name)}
                   </option>
                 ))}
               </select>
@@ -398,18 +409,19 @@ export default function Intake() {
                   checked={assist}
                   onChange={(e) => setAssist(e.target.checked)}
                 />{" "}
-                Allow an external AI service to suggest a category from masked
-                text if needed. Omit personal details.
+                {t(
+                  "Allow an external AI service to suggest a category from masked text if needed. Omit personal details.",
+                )}
               </label>
             )}
             <label>
               {t("Taluka")}
               <select
-                aria-label="Taluka"
+                aria-label={t("Taluka")}
                 value={taluka}
                 onChange={(e) => area(e.target.value)}
               >
-                <option value="">Unsure</option>
+                <option value="">{t("Unsure")}</option>
                 {Array.from(new Set(catalog.data?.flatMap((c) => c.talukas)))
                   .sort()
                   .map((a) => (
@@ -418,7 +430,7 @@ export default function Intake() {
               </select>
             </label>
             <label>
-              People affected, if known
+              {t("People affected, if known")}
               <input
                 type="number"
                 min="1"
@@ -527,8 +539,9 @@ export default function Intake() {
           <>
             {sensitive && (
               <p>
-                External map tiles are hidden for protected reports. Use
-                coordinates or a landmark.
+                {t(
+                  "External map tiles are hidden for protected reports. Use coordinates or a landmark.",
+                )}
               </p>
             )}
             <p className="hint">
@@ -588,10 +601,10 @@ export default function Intake() {
               {manual.map((x, i) => (
                 <input
                   key={i}
-                  aria-label={i ? "Longitude" : "Latitude"}
+                  aria-label={t(i ? "Longitude" : "Latitude")}
                   type="number"
                   step="any"
-                  placeholder={i ? "Longitude" : "Latitude"}
+                  placeholder={t(i ? "Longitude" : "Latitude")}
                   value={x}
                   min={i ? -180 : -90}
                   max={i ? 180 : 90}
@@ -629,11 +642,13 @@ export default function Intake() {
             )}
             <input
               value={address}
+              aria-label={t("Nearby landmark")}
               placeholder={t("Nearby landmark")}
               onChange={(e) => landmark(e.target.value)}
             />
             <input
               {...register("asset")}
+              aria-label={t("Asset number, if known")}
               placeholder={t("Asset number, if known")}
             />
             <label>
@@ -647,9 +662,7 @@ export default function Intake() {
             </label>
           </>
         )}
-        {catalog.error && (
-          <p role="alert">Unable to load services. Please retry.</p>
-        )}
+        {catalog.error && <ErrorState retry={catalog.refetch} />}
         {current && (
           <section role="status" className="stack">
             <h3>{t("Check your report before registration")}</h3>
@@ -661,10 +674,12 @@ export default function Intake() {
             )}
             {current.analysis.urgency && <p>{t("Urgent")}</p>}
             <p>
-              {catalog.data?.find((c) => c.code === current.analysis.category)
-                ?.name || t("Service needs review")}{" "}
-              · {current.analysis.taluka || "Unknown taluka"} ·{" "}
-              {current.analysis.language} · {current.analysis.severity}
+              {t(
+                catalog.data?.find((c) => c.code === current.analysis.category)
+                  ?.name || "Service needs review",
+              )}{" "}
+              · {current.analysis.taluka || t("Unknown taluka")} ·{" "}
+              {current.analysis.severity && plain(current.analysis.severity)}
             </p>
             {!current.analysis.category && !sensitive && (
               <p className="hint warn">
@@ -682,16 +697,16 @@ export default function Intake() {
             </p>
             {current.analysis.question && (
               <strong>
-                {current.analysis.question} Update the fields above or confirm
-                for human review.
+                {current.analysis.question}{" "}
+                {t("Update the fields above or confirm for human review.")}
               </strong>
             )}
             {current.analysis.conflict && (
-              <p>Service mismatch flagged for review.</p>
+              <p>{t("Service mismatch flagged for review.")}</p>
             )}
           </section>
         )}
-        {message && <p role="status">{message}</p>}
+        {message && <p role="status">{t(message)}</p>}
         <Button
           disabled={
             !catalog.data ||

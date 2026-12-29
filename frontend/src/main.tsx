@@ -35,6 +35,9 @@ import "./i18n";
 import "@fontsource-variable/manrope";
 import "leaflet/dist/leaflet.css";
 import "./style.css";
+import "./portal.css";
+import { short } from "./services/format";
+import { ErrorState, Skeleton } from "./components/Shared";
 
 function Brand() {
   return (
@@ -47,12 +50,13 @@ function Brand() {
   );
 }
 function Locale() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   return (
     <label className="locale">
       <Globe2 size={17} />
       <select
-        aria-label="Language"
+        aria-label={t("Language")}
+        title={t("Language")}
         value={i18n.language}
         onChange={(e) => i18n.changeLanguage(e.target.value)}
       >
@@ -146,14 +150,14 @@ function Login() {
               />
               <button
                 type="button"
-                aria-label="Toggle password"
+                aria-label={t("Toggle password")}
                 onClick={() => toggle(!show)}
               >
                 {show ? <EyeOff /> : <Eye />}
               </button>
             </span>
           </label>
-          {message && <p role="alert">{message}</p>}
+          {message && <p role="alert">{t(message)}</p>}
           <Button className="w-full" disabled={busy}>
             {busy ? t("Loading…") : t(register ? "Create account" : "Sign in")}{" "}
             <ArrowRight size={18} />
@@ -179,16 +183,17 @@ function Login() {
     </main>
   );
 }
-function Portal() {
+function Portal({ email }: { email?: string }) {
   const location = useLocation();
   const user = useData<Actor>("me"),
     inbox = useData<Notice[]>("notifications", !!user.data);
   const { t } = useTranslation();
   const me = user.data;
-  if (!me)
+  if (!me && !user.error) return <Skeleton />;
+  if (!me || user.error)
     return (
       <div className="panel">
-        {user.error?.message || t("Loading…")}{" "}
+        <ErrorState retry={user.refetch} />
         <Button onClick={() => auth?.signOut()}>{t("Sign out")}</Button>
       </div>
     );
@@ -199,6 +204,10 @@ function Portal() {
       <header>
         <Brand />
         <Locale />
+        <div className="account">
+          <strong>{t(me.role)}</strong>
+          <span>{email || (!citizen && short(me.uid))}</span>
+        </div>
         <button
           className="flex gap-2 items-center"
           onClick={() => auth?.signOut()}
@@ -209,8 +218,14 @@ function Portal() {
       </header>
       <div className="shell">
         <nav>
-          <strong>{me.role}</strong>
-          <NavLink to="/">
+          <strong>{t("Workspace")}</strong>
+          <NavLink
+            to="/"
+            end
+            className={({ isActive }) =>
+              isActive || location.pathname.startsWith("/case/") ? "active" : ""
+            }
+          >
             <Inbox />
             {t(citizen ? "My reports" : "Work queue")}
           </NavLink>
@@ -236,12 +251,15 @@ function Portal() {
             to="/notifications"
             state={{ fromPortal: location.pathname !== "/notifications" }}
           >
-            <Bell />
-            {t("Notifications")} {unread > 0 && <b>{unread}</b>}
+            <span className="bell">
+              <Bell />
+              {unread > 0 && <b>{unread}</b>}
+            </span>
+            {t("Notifications")}
           </NavLink>
         </nav>
         <main>
-          <Suspense fallback={t("Loading…")}>
+          <Suspense fallback={<Skeleton />}>
             <Routes>
               <Route path="/" element={<Queue me={me} />} />
               <Route path="/case/:id" element={<CaseView me={me} />} />
@@ -265,6 +283,7 @@ function Portal() {
   );
 }
 function App() {
+  const [email, account] = useState<string>();
   const [uid, set] = useState<string | null | undefined>(
     auth ? undefined : null,
   );
@@ -273,11 +292,16 @@ function App() {
     const sub = auth?.onAuthStateChange((_, session) => {
       if (current !== session?.user.id) cache.clear();
       current = session?.user.id;
+      account(session?.user.email);
       set(current || null);
     });
     return () => sub?.data.subscription.unsubscribe();
   }, []);
-  return uid === undefined ? null : uid ? <Portal key={uid} /> : <Login />;
+  return uid === undefined ? null : uid ? (
+    <Portal key={uid} email={email} />
+  ) : (
+    <Login />
+  );
 }
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={cache}>

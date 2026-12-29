@@ -1,4 +1,27 @@
-import { useState } from "react";
+import { Timeline, Technical, ReportBody } from "../components/CaseParts";
+import {
+  EmptyState,
+  StatCard,
+  CopyID,
+  DueIndicator,
+  ErrorState,
+  PageHeader,
+  PriorityBadge,
+  Skeleton,
+  StatusBadge,
+  Toast,
+} from "../components/Shared";
+import {
+  date,
+  day,
+  workflow,
+  short,
+  plain,
+  department,
+  useCatalog,
+  finished,
+} from "../services/format";
+import { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
   useNavigate,
@@ -7,13 +30,24 @@ import {
   useSearchParams,
   Link,
 } from "react-router-dom";
-import { ArrowLeft, ArrowRight, Plus, RefreshCw, Inbox } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Plus,
+  RefreshCw,
+  AlertTriangle,
+  CalendarDays,
+  CheckCheck,
+  Clock3,
+  FileText,
+  FolderOpen,
+  MessageCircle,
+  Users,
+} from "lucide-react";
 import { Button } from "../components/ui/button";
 import {
   api,
   cache,
-  date,
-  label,
   upload,
   useData,
   type Actor,
@@ -68,159 +102,438 @@ function Pager({
     </div>
   ) : null;
 }
+function Progress({ status }: { status: string }) {
+  const { t } = useTranslation();
+  const step =
+    status === "CLOSED"
+      ? 3
+      : status === "RESOLVED"
+        ? 2
+        : ["ASSIGNED", "IN_PROGRESS"].includes(status)
+          ? 1
+          : 0;
+  return (
+    <ol className="steps" aria-label={t("Progress")}>
+      {["submitted", "assigned", "resolved", "closed"].map((s, i) => (
+        <li
+          key={s}
+          className={i <= step ? "complete" : ""}
+          aria-current={i === step ? "step" : undefined}
+        >
+          {plain(s)}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function RiskCheck({ active }: { active: Case[] }) {
+  const { t } = useTranslation();
+  const [risk, set] = useState<number | null>(null),
+    [busy, wait] = useState(false),
+    [failed, fail] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  async function check() {
+    const token = new AbortController();
+    controller.current = token;
+    wait(true);
+    fail(false);
+    try {
+      let n = 0;
+      // The queue has no forecast field. Read only this officer's open
+      // cases on demand, sequentially, to avoid exhausting the SQL pool.
+      for (const c of active) {
+        if (token.signal.aborted) return;
+        const detail = await api<Detail>("grievances/" + c.id);
+        if (!finished(detail.status) && detail.estimate?.risk === "high") n++;
+      }
+      set(n);
+    } catch {
+      fail(true);
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <StatCard
+      title={t("High risk")}
+      icon={AlertTriangle}
+      tone="warning"
+      value={
+        !active.length ? (
+          0
+        ) : (
+          <button className="text-button" disabled={busy} onClick={check}>
+            {busy
+              ? t("Loading…")
+              : failed
+                ? t("Retry")
+                : risk === null
+                  ? t("Check risk")
+                  : risk + " · " + t("Refresh")}
+          </button>
+        )
+      }
+    />
+  );
+}
+
+function Start({ g }: { g: Case }) {
+  const { t } = useTranslation();
+  const [busy, wait] = useState(false),
+    [error, fail] = useState("");
+  async function start() {
+    wait(true);
+    fail("");
+    try {
+      const detail = await api<Detail>("grievances/" + g.id);
+      if (detail.status !== "ASSIGNED") throw Error(t("Refresh this case"));
+      await api("grievances/" + g.id + "/actions", {
+        version: detail.version,
+        action: "start",
+      });
+      await cache.invalidateQueries();
+    } catch (err) {
+      fail(String(err));
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <div>
+      <Button disabled={busy} onClick={start}>
+        {t("start")}
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function order(a: Case, b: Case) {
+  const rank = (c: Case) =>
+    finished(c.status) ? 2 : c.due && Date.parse(c.due) < Date.now() ? 0 : 1;
+  const priority = (c: Case) =>
+    ["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"].indexOf(c.priority || "");
+  return (
+    rank(a) - rank(b) ||
+    priority(b) - priority(a) ||
+    (a.due ? Date.parse(a.due) : Infinity) -
+      (b.due ? Date.parse(b.due) : Infinity)
+  );
+}
+
 export function Queue({ me }: { me: Actor }) {
   const { t } = useTranslation(),
     [status, set] = useState(""),
     [offset, page] = useState(0);
-  const citizen = me.role === "citizen";
-  const { data, error, isFetching, refetch } = useData<Case[]>(
+  const citizen = me.role === "citizen",
+    officer = me.role === "officer",
+    reviewer = me.role === "reviewer";
+  const q = useData<Case[]>(
     "grievances/me?status=" + status + "&offset=" + offset,
   );
+  const catalog = useCatalog(),
+    team = useData<Registry>("departments", reviewer);
+  const rows = q.data || [],
+    active = rows.filter((c) => !finished(c.status));
+  const overdue = active.filter(
+    (c) => c.due && Date.parse(c.due) < Date.now(),
+  ).length;
+  const roster = team.data?.officers || [];
+  const pending = [
+    "SUBMITTED",
+    "TRIAGE",
+    "UNDER_REVIEW",
+    "REOPENED",
+    "AWAITING_CLARIFICATION",
+  ];
+  const action = citizen
+    ? "New report"
+    : reviewer
+      ? "Review case"
+      : "Manage roster";
+  const title = t(citizen ? "My reports" : "Work queue");
+  const sorted = officer
+    ? [...rows].sort(order)
+    : reviewer
+      ? [...rows].sort(
+          (a, b) =>
+            Number(pending.includes(b.status)) -
+              Number(pending.includes(a.status)) || order(a, b),
+        )
+      : rows;
   return (
     <>
-      <div className="row">
-        <h2>{t(citizen ? "My reports" : "Work queue")}</h2>
-        {!citizen && (
+      <PageHeader
+        title={title}
+        subtitle={t(
+          officer
+            ? "Most urgent work first"
+            : reviewer
+              ? "Review pending reports and route cases."
+              : citizen
+                ? "Track updates and respond to requests."
+                : "Monitor cases or manage operations.",
+        )}
+      >
+        {officer ? (
           <Button
             variant="outline"
-            disabled={isFetching}
-            onClick={() => refetch()}
+            disabled={q.isFetching}
+            onClick={() => q.refetch()}
           >
             <RefreshCw size={16} />
-            Refresh
+            {t("Refresh")}
           </Button>
-        )}
-        {citizen && (
+        ) : (
           <Button asChild>
-            <Link to="/new">
-              <Plus size={17} />
-              {t("New report")}
+            <Link
+              to={citizen ? "/new" : reviewer ? "/reviews" : "/admin"}
+              state={me.role === "admin" ? { roster: true } : undefined}
+            >
+              {citizen ? <Plus size={18} /> : <ArrowRight size={18} />}
+              {t(action)}
             </Link>
           </Button>
         )}
-      </div>
-      {me.role === "officer" && (
-        <div className="panel">
-          {me.roster ? (
-            <>
-              <div className="row">
-                <h3>{me.roster.department}</h3>
-                <span
-                  className={
-                    "badge" +
-                    (!me.roster.available ||
-                    me.roster.workload >= me.roster.capacity
-                      ? " warn"
-                      : "")
-                  }
-                >
-                  {!me.roster.available
-                    ? "Unavailable"
-                    : me.roster.workload >= me.roster.capacity
-                      ? "At capacity"
-                      : "Available"}
-                </span>
-              </div>
-              <p className="muted">
-                {me.roster.workload} of {me.roster.capacity} active assignments
-                ·{" "}
-                {me.restricted ? "Cleared for restricted work" : "Routine work"}
-              </p>
-              <progress
-                value={me.roster.workload}
-                max={me.roster.capacity}
-                aria-label="Workload"
-              />
-            </>
-          ) : (
-            <p className="hint warn">
-              No department assigned. Ask your administrator to add your officer
-              ID to the roster.
+      </PageHeader>
+      {catalog.query.error && <ErrorState retry={catalog.query.refetch} />}
+      {reviewer && team.error && <ErrorState retry={team.refetch} />}
+      {q.error ? (
+        <ErrorState retry={q.refetch} />
+      ) : !q.data ? (
+        <Skeleton />
+      ) : (
+        <>
+          {(offset > 0 || rows.length === 25 || status) && (
+            <p className="scope">
+              {t("Case counts and sorting apply to this page.")}
             </p>
           )}
-          <small>Your officer ID · {me.uid}</small>
-        </div>
-      )}
-      <select
-        className="filter"
-        aria-label="Status"
-        value={status}
-        onChange={(e) => {
-          set(e.target.value);
-          page(0);
-        }}
-      >
-        <option value="">{t("All statuses")}</option>
-        {[
-          "SUBMITTED",
-          "TRIAGE",
-          "UNDER_REVIEW",
-          "AWAITING_CLARIFICATION",
-          "ASSIGNED",
-          "IN_PROGRESS",
-          "RESOLVED",
-          "CLOSED",
-          "REOPENED",
-        ].map((st) => (
-          <option value={st} key={st}>
-            {t(label(st))}
-          </option>
-        ))}
-      </select>
-      {error?.message ||
-        (!data ? (
-          t("Loading…")
-        ) : data.length ? (
-          data.map((g) => (
-            <Link
-              className="panel row"
-              key={g.id}
-              state={{ fromPortal: true }}
-              to={"/case/" + g.id}
-            >
-              <div>
-                <strong>{g.tracking_id}</strong>
-                <p>
-                  {g.category || t(label(g.processing_status))} ·{" "}
-                  {date(g.created)}
-                </p>
-              </div>
-              <span className="badge">{t(label(g.status))}</span>
-              <ArrowRight size={18} />
-            </Link>
-          ))
-        ) : (
-          <div className="panel empty-state">
-            <Inbox size={32} />
-            <h3>
-              {status
-                ? "No matches for this status"
-                : me.role === "officer"
-                  ? "No assignments yet"
-                  : t("No reports yet")}
-            </h3>
-            {me.role === "officer" && !status && (
+          <div className="stats">
+            {!officer && (
+              <StatCard
+                title={t(reviewer ? "Unassigned" : "Open cases")}
+                value={
+                  reviewer
+                    ? active.filter((g) => pending.includes(g.status)).length
+                    : active.length
+                }
+                icon={FolderOpen}
+              />
+            )}
+            {citizen ? (
               <>
-                <p>
-                  Only cases assigned to your officer account appear here.
-                  Reports awaiting review stay in the reviewer queue.
-                </p>
+                <StatCard
+                  title={t("Resolved or closed")}
+                  value={rows.length - active.length}
+                  icon={CheckCheck}
+                  tone="info"
+                />
+                <StatCard
+                  title={t("Reply needed")}
+                  value={
+                    rows.filter((g) => g.status === "AWAITING_CLARIFICATION")
+                      .length
+                  }
+                  icon={MessageCircle}
+                  tone="warning"
+                />
+              </>
+            ) : (
+              <StatCard
+                title={t("Overdue")}
+                value={overdue}
+                icon={Clock3}
+                tone="danger"
+              />
+            )}
+            {officer && (
+              <>
+                <StatCard
+                  title={t("Due today")}
+                  value={
+                    active.filter(
+                      (g) =>
+                        g.due &&
+                        new Date(g.due).toDateString() ===
+                          new Date().toDateString(),
+                    ).length
+                  }
+                  icon={CalendarDays}
+                  tone="info"
+                />
+                <RiskCheck
+                  active={active}
+                  key={active.map((c) => c.id + c.status).join()}
+                />
               </>
             )}
-            {status && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  set("");
+            {reviewer && (
+              <StatCard
+                title={t("Team load")}
+                value={
+                  team.data
+                    ? roster.reduce((n, r) => n + r.workload, 0) +
+                      " / " +
+                      roster.reduce((n, r) => n + r.capacity, 0)
+                    : "—"
+                }
+                icon={Users}
+                tone="info"
+              />
+            )}
+          </div>
+          {officer && (
+            <section className="panel roster-summary">
+              {me.roster ? (
+                <>
+                  <div className="row">
+                    <h3>{department(me.roster.department)}</h3>
+                    <span className="pill neutral">
+                      {t(
+                        !me.roster.available
+                          ? "Unavailable"
+                          : me.roster.workload >= me.roster.capacity
+                            ? "At capacity"
+                            : "Available",
+                      )}
+                    </span>
+                  </div>
+                  <p>
+                    {t("{{used}} of {{max}} active assignments", {
+                      used: me.roster.workload,
+                      max: me.roster.capacity,
+                    })}{" "}
+                    ·{" "}
+                    {t(
+                      me.restricted
+                        ? "Cleared for restricted work"
+                        : "Routine work",
+                    )}
+                  </p>
+                  <progress
+                    value={me.roster.workload}
+                    max={me.roster.capacity}
+                    aria-label={t("Workload")}
+                  />
+                </>
+              ) : (
+                <p className="hint warn">
+                  {t(
+                    "No department assigned. Ask an administrator to add you to the roster.",
+                  )}
+                </p>
+              )}
+              <small>
+                {t("Officer")} · <CopyID id={me.uid} />
+              </small>
+            </section>
+          )}
+          <section className="panel queue">
+            <div className="row queue-head">
+              <h3>{t(citizen ? "Report activity" : "Cases")}</h3>
+              <select
+                aria-label={t("Status")}
+                value={status}
+                onChange={(e) => {
+                  set(e.target.value);
                   page(0);
                 }}
               >
-                Clear filter
-              </Button>
+                <option value="">{t("All statuses")}</option>
+                {workflow.map((st) => (
+                  <option key={st} value={st}>
+                    {plain(st)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {sorted.map((g) => {
+              const path = "/case/" + g.id;
+              return (
+                <article className="case-row" key={g.id}>
+                  <Link
+                    to={path}
+                    state={{ fromPortal: true }}
+                    className="case-link"
+                  >
+                    <span className="tile success">
+                      {finished(g.status) ? (
+                        <CheckCheck size={20} />
+                      ) : (
+                        <FileText size={20} />
+                      )}
+                    </span>
+                    <div>
+                      <h4>{catalog.title(g.category)}</h4>
+                      <small>
+                        {g.tracking_id} · {day(g.created)}
+                        {!citizen && g.category && " · " + g.category}
+                      </small>
+                    </div>
+                    <StatusBadge status={g.status} />
+                    {citizen && <Progress status={g.status} />}
+                  </Link>
+                  <div className="case-next">
+                    {!citizen && <PriorityBadge priority={g.priority} />}
+                    {!finished(g.status) && <DueIndicator due={g.due} />}
+                    {officer && g.status === "ASSIGNED" ? (
+                      <Start g={g} />
+                    ) : (
+                      <Link
+                        className="next-link"
+                        state={{ fromPortal: true }}
+                        to={path}
+                      >
+                        {t(
+                          citizen && g.status === "AWAITING_CLARIFICATION"
+                            ? "reply"
+                            : officer && g.status === "IN_PROGRESS"
+                              ? "resolve"
+                              : reviewer && g.status === "UNDER_REVIEW"
+                                ? "Review case"
+                                : "View",
+                        )}
+                        <ArrowRight size={16} />
+                      </Link>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+            {!rows.length && (
+              <EmptyState>
+                <h3>
+                  {t(
+                    status
+                      ? "No matches for this status"
+                      : officer
+                        ? "No assignments yet"
+                        : "No reports yet",
+                  )}
+                </h3>
+                {officer && !status && (
+                  <p>{t("Only cases assigned to you appear here.")}</p>
+                )}
+                {status && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      set("");
+                      page(0);
+                    }}
+                  >
+                    {t("Clear filter")}
+                  </Button>
+                )}
+              </EmptyState>
             )}
-          </div>
-        ))}
-      <Pager count={data?.length || 0} offset={offset} set={page} />
+            <Pager count={rows.length} offset={offset} set={page} />
+          </section>
+        </>
+      )}
     </>
   );
 }
@@ -233,97 +546,123 @@ export function InboxPage() {
   const page = (n: number) =>
     setParams({ offset: String(n) }, { replace: true, state: location.state });
   const [readError, showReadError] = useState("");
-  const { data, error } = useData<Notice[]>("notifications?offset=" + offset);
+  const { data, error, refetch } = useData<Notice[]>(
+    "notifications?offset=" + offset,
+  );
   return (
     <>
       <Back />
-      <h2>{t("Notifications")}</h2>
+      <PageHeader title={t("Notifications")} />
       {readError && <p role="alert">{readError}</p>}
       <Preferences />
-      {error?.message ||
-        (!data
-          ? t("Loading…")
-          : !data.length
-            ? t("No updates yet")
-            : data.map((n) => (
-                <button
-                  className={"panel notice w-full" + (n.seen ? "" : " unread")}
-                  key={n.event}
-                  onClick={async () => {
-                    try {
-                      await api("notifications/" + n.event + "/read", {});
-                      cache.invalidateQueries();
-                      navigate("/case/" + n.gid, {
-                        state: { fromPortal: true, inbox: true },
-                      });
-                    } catch (e) {
-                      showReadError(String(e));
-                    }
-                  }}
-                >
-                  <strong>
-                    {!n.seen && "● "}
-                    {t(label(n.message))}
-                  </strong>
-                  {n.simulated && (
-                    <small>
-                      {n.simulated.email_body ? (
-                        <>
-                          Simulated email · {n.simulated.email_subject} ·{" "}
-                          {n.simulated.email_body}
-                          <br />
-                          Simulated WhatsApp · {n.simulated.whatsapp_body}
-                        </>
-                      ) : (
-                        <>
-                          Simulated email + WhatsApp ·{" "}
-                          {t(label(n.simulated.template))}
-                        </>
-                      )}
-                    </small>
+      <div className="stack">
+        {error ? (
+          <ErrorState retry={refetch} />
+        ) : !data ? (
+          <Skeleton />
+        ) : !data.length ? (
+          <EmptyState>{t("No updates yet")}</EmptyState>
+        ) : (
+          data.map((n) => (
+            <button
+              className={"panel notice w-full" + (n.seen ? "" : " unread")}
+              key={n.event}
+              onClick={async () => {
+                try {
+                  await api("notifications/" + n.event + "/read", {});
+                  cache.invalidateQueries();
+                  navigate("/case/" + n.gid, {
+                    state: { fromPortal: true, inbox: true },
+                  });
+                } catch (e) {
+                  showReadError(String(e));
+                }
+              }}
+            >
+              <strong>
+                {!n.seen && "● "}
+                {plain(n.message)}
+              </strong>
+              {n.simulated && (
+                <small>
+                  {n.simulated.email_body ? (
+                    <>
+                      {t("Simulated email")} · {n.simulated.email_subject} ·{" "}
+                      {n.simulated.email_body}
+                      <br />
+                      {t("Simulated WhatsApp")} · {n.simulated.whatsapp_body}
+                    </>
+                  ) : (
+                    <>
+                      {t("Simulated email")} + WhatsApp ·{" "}
+                      {plain(n.simulated.template)}
+                    </>
                   )}
-                  <time>{date(n.created)}</time>
-                  <ArrowRight size={17} aria-hidden />
-                </button>
-              )))}
-      <Pager offset={offset} set={page} count={data?.length || 0} />
+                </small>
+              )}
+              <time>{date(n.created)}</time>
+              <ArrowRight size={17} aria-hidden />
+            </button>
+          ))
+        )}
+        <Pager offset={offset} set={page} count={data?.length || 0} />
+      </div>
     </>
   );
 }
 export function Reviews() {
   const [offset, page] = useState(0),
-    { t } = useTranslation();
-  const { data, error } = useData<Review[]>("reviews?offset=" + offset);
+    { t } = useTranslation(),
+    catalog = useCatalog();
+  const q = useData<Review[]>("reviews?offset=" + offset);
   return (
     <>
-      <h2>{t("Reviews")}</h2>
-      {error?.message ||
-        (!data
-          ? t("Loading…")
-          : !data.length
-            ? t("No updates yet")
-            : data.map((r) => (
-                <Link
-                  key={r.id}
-                  className="panel row"
-                  state={{ fromPortal: true }}
-                  to={"/case/" + r.gid + "?review=" + r.id}
-                >
-                  <strong>{r.tracking_id}</strong>
-                  {r.reason}
-                  <ArrowRight />
-                </Link>
-              )))}
-      <Pager count={data?.length || 0} offset={offset} set={page} />
+      <PageHeader
+        title={t("Reviews")}
+        subtitle={t("Review the oldest requests first.")}
+      />
+      {catalog.query.error && <ErrorState retry={catalog.query.refetch} />}
+      {q.error ? (
+        <ErrorState retry={q.refetch} />
+      ) : !q.data ? (
+        <Skeleton />
+      ) : (
+        <div className="stack">
+          {!q.data.length && <EmptyState>{t("No pending reviews")}</EmptyState>}
+          {q.data.map((r) => (
+            <Link
+              className="panel row"
+              key={r.id}
+              state={{ fromPortal: true }}
+              to={"/case/" + r.gid + "?review=" + r.id}
+            >
+              <div>
+                <h3>
+                  {catalog.title(r.proposal?.category || r.evidence.category)}
+                </h3>
+                <small>{r.tracking_id}</small>
+                <p>{t(r.reason)}</p>
+              </div>
+              <span className="next-link">
+                {t("Review case")} <ArrowRight size={16} />
+              </span>
+            </Link>
+          ))}
+          <Pager offset={offset} set={page} count={q.data.length} />
+        </div>
+      )}
     </>
   );
 }
 function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   const { t } = useTranslation();
+  const catalog = useCatalog();
   const staff = me.role === "admin" || me.role === "reviewer",
     st = g.status;
   const assigning =
-    staff && (["SUBMITTED", "TRIAGE", "REOPENED"].includes(st) || !!review);
+    staff &&
+    (!g.restricted || me.role === "reviewer") &&
+    (["SUBMITTED", "TRIAGE", "REOPENED"].includes(st) || !!review);
   const registry = useData<Registry>("departments", assigning);
   const [category, select] = useState(
       review?.proposal?.category || g.extracted?.category || "",
@@ -377,7 +716,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   };
   async function act(action: string) {
     if (review && note.trim().length < 3) {
-      show("Enter a decision reason of at least 3 characters.");
+      show(t("Enter a decision reason of at least 3 characters."));
       return;
     }
     wait(true);
@@ -403,7 +742,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
           evidence: action === "resolve" && proof ? await upload(proof) : null,
         });
       write("");
-      show(review ? "Decision queued. Checking assignment…" : "Saved");
+      show(t(review ? "Decision queued. Checking assignment…" : "Saved"));
       await cache.invalidateQueries();
     } catch (e) {
       show(String(e));
@@ -418,7 +757,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     return (
       <section className="panel stack">
         <h3>
-          {t("Confirm service")} · {g.service_correction.title}
+          {t("Confirm service")} · {t(g.service_correction.title)}
         </h3>
         <p>
           {t(
@@ -433,13 +772,19 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
         <Button disabled={busy} onClick={() => act("confirm_service")}>
           {t("Confirm and retry assignment")}
         </Button>
-        {msg && <p role="status">{msg}</p>}
+        {msg && <Toast message={msg} error={msg.startsWith("Error")} />}
       </section>
     );
   const actions = review
     ? ["approve", "modify", "reject", "clarify"]
     : assigning
-      ? ["assign", "clarify", "retry"]
+      ? [
+          "assign",
+          "clarify",
+          ...(["MANUAL_REQUIRED", "FAILED"].includes(g.processing_status)
+            ? ["retry"]
+            : []),
+        ]
       : staff && g.incident && ["ASSIGNED", "IN_PROGRESS"].includes(st)
         ? ["unlink"]
         : me.role === "officer"
@@ -460,64 +805,36 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   if (!actions.length) return null;
   return (
     <section className="panel stack">
-      <h3>{review ? review.reason : t("Actions")}</h3>
+      <h3>{review ? t(review.reason) : t("Actions")}</h3>
       {review && (
         <>
-          <p>{review.evidence.summary}</p>
-          <p>
-            {review.evidence.department} {review.evidence.decision}{" "}
-            {review.evidence.confidence != null
-              ? "Category match " +
-                Math.round(100 * review.evidence.confidence) +
-                "%"
-              : ""}
-          </p>
-          {review.evidence.policy && (
-            <p>
-              Policy v{review.evidence.policy} · SLA {policy?.hours} h
-            </p>
+          {review.proposal ? (
+            <div className="hint">
+              <strong>{t("Proposed assignment")}</strong>
+              <p>
+                {catalog.title(review.proposal.category)} ·{" "}
+                {plain(review.proposal.priority)}
+              </p>
+              <p>
+                {t("Officer")} · <CopyID id={review.proposal.officer} />
+              </p>
+            </div>
+          ) : (
+            <p>{t("Needs a route")}</p>
           )}
-          <p>{review.evidence.recommendation}</p>
           {chooseDuplicate && (
-            <p>
-              Check the incident list. Choose an active incident or keep this
-              report separate, then select Modify and explain why.
+            <p className="hint warn">
+              {t("Check the incident list before choosing Modify.")}
             </p>
           )}
-          <p>
-            Proposed ·{" "}
-            {review.proposal
-              ? review.proposal.category +
-                " / " +
-                review.proposal.priority +
-                " / " +
-                review.proposal.officer
-              : "Needs a route"}
-          </p>
-          {review.evidence.history?.map((h) => (
-            <small key={h.id}>
-              {h.outcome} · {h.hours} h · {h.department} · similarity{" "}
-              {h.similarity.toFixed(2)} · {h.id}
-            </small>
-          ))}
-          {review.evidence.references?.map((p, i) => (
-            <small key={i}>
-              v{p.version} · {p.content}
-            </small>
-          ))}
-          {review.evidence.candidates?.map((c) => (
-            <p key={c.id}>
-              {c.id} · {Math.round(c.distance)} m · score {c.score} · cosine{" "}
-              {c.similarity?.toFixed(2) ?? "unavailable"}
-            </p>
-          ))}
         </>
       )}
       {assigning && (
         <>
-          <strong>Assignment</strong>
+          <strong>{t("Assignment")}</strong>
+          {registry.isLoading && <Skeleton />}
           <select
-            aria-label="Category"
+            aria-label={t("Category")}
             value={category}
             onChange={(e) => {
               select(e.target.value);
@@ -529,7 +846,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
               link("");
             }}
           >
-            <option value="">Choose category</option>
+            <option value="">{t("Choose category")}</option>
             {registry.data?.policies
               .filter(
                 (p) =>
@@ -541,60 +858,70 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
               )
               .map((p) => (
                 <option key={p.category} value={p.category}>
-                  {p.category} {p.title} · {p.department} · v{p.version}
+                  {p.title ? t(p.title) : plain(p.category)} · {p.category} ·{" "}
+                  {department(p.department)}
                 </option>
               ))}
           </select>
           <select
-            aria-label="Officer"
+            aria-label={t("Officer")}
             value={validOfficer ? officer : ""}
             onChange={(e) => choose(e.target.value)}
           >
-            <option value="">Choose officer</option>
+            <option value="">{t("Choose officer")}</option>
             {eligible.map((o) => (
               <option key={o.uid} value={o.uid}>
-                {o.uid} · {o.workload}/{o.capacity}
+                {short(o.uid)} · {o.workload}/{o.capacity}
               </option>
             ))}
           </select>
-          {registry.error && <p role="alert">{registry.error.message}</p>}
+          {matches.error && <ErrorState retry={matches.refetch} />}
           {registry.data && category && !eligible.length ? (
             <p className="hint warn">
-              No eligible officer for {policy?.department || "this service"}.
-              Ask an admin to check the roster, clearance and capacity.
+              {t(
+                "No eligible officer. Check department, clearance and capacity.",
+              )}{" "}
             </p>
           ) : (
             review && (
               <p className="hint">
                 {!review.proposal
-                  ? "Choose a category, officer and priority, then use Modify to assign."
+                  ? t(
+                      "Choose a category, officer and priority, then use Modify to assign.",
+                    )
                   : registry.data && !validOfficer
-                    ? "The proposed officer is no longer eligible. Select an officer above and use Modify."
+                    ? t(
+                        "The proposed officer is no longer eligible. Select an officer above and use Modify.",
+                      )
                     : changed
-                      ? "Use Modify to submit your edited assignment."
-                      : "Approve keeps the proposed assignment. Modify applies your changes."}
+                      ? t("Use Modify to submit your edited assignment.")
+                      : t(
+                          "Approve keeps the proposed assignment. Modify applies your changes.",
+                        )}
               </p>
             )
           )}
           <select
-            aria-label="Priority"
+            aria-label={t("Priority")}
             value={priority}
             onChange={(e) => set(e.target.value)}
           >
             {["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"].map((p) => (
-              <option key={p}>{p}</option>
+              <option key={p} value={p}>
+                {plain(p)}
+              </option>
             ))}
           </select>
           {!!matches.data?.length && (
             <select
-              aria-label="Incident"
+              aria-label={t("Incident")}
               value={incident}
               onChange={(e) => link(e.target.value)}
             >
-              <option value="">Separate incident</option>
+              <option value="">{t("Separate incident")}</option>
               {matches.data.map((c) => (
                 <option value={c.id} key={c.id}>
-                  {c.id} · {c.asset} · {Math.round(c.distance)} m
+                  {short(c.id)} · {c.asset} · {Math.round(c.distance)} {t("m")}
                 </option>
               ))}
             </select>
@@ -631,7 +958,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
       )}
       {actions.includes("resolve") && (
         <label>
-          Resolution photo
+          {t("Resolution photo")}
           <input
             type="file"
             accept="image/png,image/jpeg"
@@ -640,11 +967,14 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
         </label>
       )}
       <textarea
+        aria-label={t(
+          review ? "Decision reason (required)" : "Note or resolution details",
+        )}
         disabled={busy}
         maxLength={review ? 500 : 1000}
         placeholder={
           review
-            ? "Decision reason (required)"
+            ? t("Decision reason (required)")
             : t("Note or resolution details")
         }
         value={note}
@@ -669,7 +999,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
           </Button>
         ))}
       </div>
-      {msg && <p role="status">{msg}</p>}
+      {msg && <Toast message={msg} error={msg.startsWith("Error")} />}
     </section>
   );
 }
@@ -677,7 +1007,11 @@ export function CaseView({ me }: { me: Actor }) {
   const { id } = useParams(),
     { t } = useTranslation(),
     location = useLocation();
-  const { data: g, error } = useData<Detail>("grievances/" + id);
+  const request = useData<Detail>("grievances/" + id);
+  const g = request.data;
+  const catalog = useCatalog();
+  const staff = me.role === "admin" || me.role === "reviewer";
+  const registry = useData<Registry>("departments", staff);
   const reviews = useData<Review[]>(
     "reviews?gid=" + id,
     me.role === "reviewer" && g?.status === "UNDER_REVIEW",
@@ -689,173 +1023,179 @@ export function CaseView({ me }: { me: Actor }) {
   const back = (
     <Back fallback={location.state?.inbox ? "/notifications" : "/"} />
   );
-  const [message, show] = useState("");
-  if (error || !g)
+  const receipt = me.role === "citizen" && location.state?.submitted && (
+    <Toast message={t("Report registered")} />
+  );
+  if (request.error || !g)
     return (
       <>
         {back}
-        <p>{error?.message || t("Loading…")}</p>
+        {receipt}
+        {receipt && <CopyID id={location.state.submitted} full />}
+        {request.error ? <ErrorState retry={request.refetch} /> : <Skeleton />}
       </>
     );
-  const e = g.estimate;
+  const citizen = me.role === "citizen",
+    done = finished(g.status);
+  const code =
+    g.category ||
+    g.extracted?.category ||
+    review?.proposal?.category ||
+    review?.evidence.category;
+  const dept =
+    registry.data?.policies.find((p) => p.category === code)?.department ||
+    review?.evidence.department ||
+    me.roster?.department;
+  const risk = g.estimate?.risk;
   return (
     <>
       {back}
-      {location.state?.submitted && (
-        <span className="badge">{t("Report registered")}</span>
-      )}
-      <h2>{g.tracking_id}</h2>
-      <section className="panel stack">
+      {receipt}
+      <PageHeader
+        title={catalog.title(code)}
+        subtitle={
+          <>
+            <CopyID id={g.tracking_id} full />
+            {!citizen && code && <small> · {code}</small>}
+          </>
+        }
+      >
         <div className="actions">
-          <span className="badge">{t(label(g.status))}</span>
-          <span>{t(label(g.processing_status))}</span>
-          {g.restricted && t("Restricted handling")}
+          <StatusBadge status={g.status} />
+          <PriorityBadge priority={g.priority} />
+          {!done && <DueIndicator due={g.due} />}
         </div>
-        <h3>
-          {g.category} {g.priority}
-        </h3>
-        <p className="copy">{g.original_text}</p>
-        {g.extracted && (
-          <div>
-            <strong>Confirmed intake</strong>
-            <p>
-              {g.extracted.category || "Service unspecified"} ·{" "}
-              {g.extracted.taluka} {g.extracted.severity} {g.extracted.urgency}{" "}
-              {g.extracted.affected &&
-                " · People affected " + g.extracted.affected}
-            </p>
-            {g.extracted.identity_hidden && <p>Identity hidden</p>}
-            {g.extracted.conflict && <p>Check the service or jurisdiction.</p>}
-            {!!g.extracted.missing.length && (
-              <p>Missing {g.extracted.missing.join(", ")}</p>
+      </PageHeader>
+      {catalog.query.error && <ErrorState retry={catalog.query.refetch} />}
+      <div className="case-grid">
+        <div className="stack">
+          <ReportBody g={g} />
+          <Timeline history={g.history} />
+          {!citizen && <Technical g={g} review={review} />}
+        </div>
+        <aside className="stack">
+          <section className="panel stack">
+            <h3>{t(done ? "Resolution" : "Case status")}</h3>
+            {g.restricted && (
+              <strong className="hint warn">{t("Restricted handling")}</strong>
             )}
-          </div>
-        )}
-        {g.work && (
-          <p>
-            {g.work.rationale}{" "}
-            {g.work.delivery && " · Work order " + g.work.delivery}{" "}
-            {g.work.refs?.length
-              ? " · Historical references " + g.work.refs.join(", ")
-              : ""}
-          </p>
-        )}
-        {g.extracted?.sentiment && (
-          <p>Estimated sentiment · {g.extracted.sentiment}</p>
-        )}
-        {g.extracted?.method && (
-          <p>
-            Category source · {g.extracted.method}{" "}
-            {g.extracted.method === "local" &&
-              g.extracted.confidence != null &&
-              " · Label overlap " +
-                Math.round(g.extracted.confidence * 100) +
-                "%"}
-          </p>
-        )}
-        {e?.elapsed_hours != null && (
-          <p>
-            Last forecast · {e.elapsed_hours} h elapsed ·{" "}
-            {e.remaining_sla_hours} h to deadline · Remaining work at upper
-            quartile{" "}
-            {e.remaining_work_high != null
-              ? e.remaining_work_high + " h"
-              : "unknown"}{" "}
-            {e.overrun_high != null &&
-              " · Estimated overrun " + e.overrun_high + " h"}
-          </p>
-        )}
-        {g.location && (
-          <p>
-            {g.location.address} · {g.location.latitude}, {g.location.longitude}
-          </p>
-        )}
-        {g.officer && <small>Officer · {g.officer}</small>}
-        {g.incident && <small>Incident · {g.incident}</small>}
-        {g.attachments.map((f) => (
-          <Button
-            key={f.id}
-            variant="outline"
-            onClick={async () => {
-              try {
-                const file = await api<{ url: string }>("uploads/" + f.id);
-                window.open(file.url, "_blank", "noopener,noreferrer");
-              } catch (e) {
-                show(String(e));
-              }
-            }}
-          >
-            Open {f.mime}
-          </Button>
-        ))}
-        {message}
-        {g.due && (
-          <strong>
-            Official deadline · {date(g.due)} · Escalation {g.level}
-          </strong>
-        )}
-        {e && (
-          <p>
-            Estimated risk · {e.risk} {e.low && e.low + "–" + e.high + " h"} ·{" "}
-            {e.samples} cases {e.synthetic && "(synthetic)"} ·{" "}
-            {Math.round(100 * e.load)}% capacity used
-          </p>
-        )}
-      </section>
-      {me.role === "reviewer" && g.status === "UNDER_REVIEW" && !review && (
-        <p className="hint" role="status">
-          {reviews.error?.message ||
-            (reviews.isLoading
-              ? "Loading review…"
-              : "Decision pending. This page refreshes automatically. Assignment is complete when the status changes to Assigned.")}
-        </p>
-      )}
-      <Actions
-        key={id + ":" + (review?.id || g.version)}
-        g={g}
-        me={me}
-        review={review}
-      />
-      <section className="panel stack">
-        <h3>{t("Timeline")}</h3>
-        {g.history.map((h, i) => (
-          <div className="event" key={i}>
-            <strong>{t(label(h.status))}</strong> · {date(h.created)}
-            <p>{h.note}</p>
-          </div>
-        ))}
-      </section>
-      {g.audit && (
-        <details className="panel">
-          <summary>Audit history</summary>
-          {g.audit.map((a, i) => (
-            <p key={i}>
-              {a.actor_type} · {a.event} · {date(a.created)}
-              <br /> {a.details?.reason} {a.details?.outcome}{" "}
-              {a.details?.trace && <small>Trace {a.details.trace}</small>}
-            </p>
-          ))}
-        </details>
-      )}
+            <dl className="facts">
+              {dept && (
+                <>
+                  <dt>{t("Department")}</dt>
+                  <dd>{department(dept)}</dd>
+                </>
+              )}
+              {!citizen && g.officer && (
+                <>
+                  <dt>{t("Officer")}</dt>
+                  <dd>
+                    <CopyID id={g.officer} />
+                  </dd>
+                </>
+              )}
+              <dt>{t("Submitted")}</dt>
+              <dd>{date(g.created)}</dd>
+              {g.due && (
+                <>
+                  <dt>{t("Deadline")}</dt>
+                  <dd>{date(g.due)}</dd>
+                </>
+              )}
+              {done && g.resolved && (
+                <>
+                  <dt>{t("Resolved")}</dt>
+                  <dd>{date(g.resolved)}</dd>
+                </>
+              )}
+              {!citizen && (
+                <>
+                  <dt>{t("Escalation level")}</dt>
+                  <dd>{g.level}</dd>
+                </>
+              )}
+            </dl>
+            {staff && registry.error && <ErrorState retry={registry.refetch} />}
+            {!citizen && !done && risk && (
+              <div className={"hint " + (risk === "high" ? "warn" : "")}>
+                <strong>
+                  {t(
+                    risk === "high"
+                      ? "Likely to miss the deadline"
+                      : risk === "lower"
+                        ? "Lower risk of delay"
+                        : "Not enough history to estimate delay",
+                  )}
+                </strong>
+                {g.estimate?.synthetic && (
+                  <p>{t("Estimate based on synthetic data")}</p>
+                )}
+              </div>
+            )}
+            {citizen && !done && (
+              <p className="hint">
+                {t(
+                  g.status === "AWAITING_CLARIFICATION"
+                    ? "Reply to the question in your timeline."
+                    : g.status === "UNDER_REVIEW"
+                      ? "A reviewer is checking your report."
+                      : "We will notify you when the status changes.",
+                )}
+              </p>
+            )}
+          </section>
+          {me.role === "reviewer" &&
+            g.status === "UNDER_REVIEW" &&
+            !review &&
+            (reviews.error ? (
+              <ErrorState retry={reviews.refetch} />
+            ) : reviews.isLoading ? (
+              <Skeleton />
+            ) : (
+              <p role="status" className="hint">
+                {t(
+                  "Decision pending. Assignment is complete when the status changes to Assigned.",
+                )}
+              </p>
+            ))}
+          <Actions
+            key={id + ":" + (review?.id || g.version)}
+            g={g}
+            me={me}
+            review={review}
+          />
+        </aside>
+      </div>
     </>
   );
 }
-
 function Preferences() {
-  const { data } = useData<{ email: boolean; available: boolean }>(
-    "preferences",
-  );
-  return data?.available ? (
+  const { t } = useTranslation();
+  const [issue, show] = useState("");
+  const { data, error, refetch } = useData<{
+    email: boolean;
+    available: boolean;
+  }>("preferences");
+  if (error) return <ErrorState retry={refetch} />;
+  if (!data) return <Skeleton />;
+  return data.available ? (
     <label>
       <input
         type="checkbox"
         checked={data.email}
         onChange={async () => {
-          await api("preferences?email=" + !data.email, {});
+          try {
+            await api("preferences?email=" + !data.email, {});
+            show("");
+          } catch (e) {
+            show(String(e));
+            return;
+          }
           cache.invalidateQueries();
         }}
       />{" "}
-      Send email reminders
+      {t("Send email reminders")}
+      {issue && <span role="alert">{issue}</span>}
     </label>
   ) : null;
 }
