@@ -88,12 +88,18 @@ def refresh_task_states(tasks: list[LinkedTask]) -> list[LinkedTask]:
 
 
 def start_task(tasks: list[LinkedTask], task_id: str) -> LinkedTask:
-    """Start a READY task; refuse BLOCKED or ESCALATED tasks."""
+    """Start a READY or ESCALATED task once prerequisites are DONE; refuse BLOCKED."""
     refresh_task_states(tasks)
     task = _find(tasks, task_id)
     if task.status == "BLOCKED":
         unmet = [d for d in task.depends_on if _find(tasks, d).status != "DONE"]
         raise ValueError(f"Task {task_id} is BLOCKED until {', '.join(unmet)} complete.")
+    if task.status == "ESCALATED":
+        unmet = [d for d in task.depends_on if _find(tasks, d).status != "DONE"]
+        if unmet:
+            raise ValueError(f"Task {task_id} is waiting on {', '.join(unmet)}.")
+        task.status = "IN_PROGRESS"
+        return task
     if task.status != "READY":
         raise ValueError(f"Task {task_id} cannot be started from status {task.status}.")
     task.status = "IN_PROGRESS"
@@ -105,12 +111,46 @@ def complete_task(tasks: list[LinkedTask], task_id: str) -> list[str]:
     refresh_task_states(tasks)
     before = {t.id: t.status for t in tasks}
     task = _find(tasks, task_id)
-    if task.status not in ("READY", "IN_PROGRESS"):
+    if task.status not in ("READY", "IN_PROGRESS", "ESCALATED"):
         raise ValueError(f"Task {task_id} cannot be completed from status {task.status}.")
+    unmet = [d for d in task.depends_on if _find(tasks, d).status != "DONE"]
+    if unmet:
+        raise ValueError(f"Task {task_id} cannot complete until {', '.join(unmet)} complete.")
     task.status = "DONE"
     task.progress_version += 1
     refresh_task_states(tasks)
     return [t.id for t in tasks if before[t.id] == "BLOCKED" and t.status == "READY"]
+
+
+def reassign_escalated(
+    task: LinkedTask,
+    history: list[TransferRecord],
+    *,
+    to_dept: str,
+    to_owner: str,
+    reason: str,
+) -> TransferRecord:
+    """Allow senior owner to explicitly reassign an ESCALATED task without looping."""
+    if task.status != "ESCALATED":
+        raise ValueError(f"Task {task.id} is not ESCALATED.")
+    if not reason.strip():
+        raise ValueError("Reassignment reason is required.")
+    record = TransferRecord(
+        task_id=task.id,
+        from_dept=task.department,
+        to_dept=to_dept,
+        from_owner=task.owner,
+        to_owner=to_owner,
+        reason=reason.strip(),
+        progress_version=task.progress_version + 1,
+    )
+    history.append(record)
+    task.department = to_dept
+    task.owner = to_owner
+    task.progress_version += 1
+    task.transfer_count += 1
+    task.status = "READY"
+    return record
 
 
 def record_progress(tasks: list[LinkedTask], task_id: str) -> LinkedTask:
@@ -147,9 +187,11 @@ def transfer_task(
     relevant = [
         h for h in history if h.task_id == task.id and h.progress_version == task.progress_version
     ]
-    visited_depts = {h.from_dept for h in relevant} | {h.to_dept for h in relevant}
-    visited_depts.add(task.department)
-    loop_detected = to_dept in visited_depts and bool(relevant)
+    # Intra-department reassignment (same dept, different officer) is NOT a hand-off loop.
+    # Only flag when moving to a DIFFERENT department that the task already left.
+    inter_dept = [h for h in relevant if h.from_dept != h.to_dept]
+    previously_left_depts = {h.from_dept for h in inter_dept}
+    loop_detected = to_dept != task.department and to_dept in previously_left_depts
 
     record = TransferRecord(
         task_id=task.id,

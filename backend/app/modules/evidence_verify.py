@@ -12,12 +12,13 @@ import hashlib
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
-from math import asin, cos, radians, sin, sqrt
+from math import asin, cos, isfinite, radians, sin, sqrt
 from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 IST = timezone(timedelta(hours=5, minutes=30))
+MAX_IMAGE_PIXELS = 12_000_000
 
 EXIF_TAG_DATETIME_ORIGINAL = 36867
 EXIF_TAG_DATETIME_DIGITIZED = 36868
@@ -53,19 +54,26 @@ def _rational_to_float(value: Any) -> float:
 
 
 def _dms_to_decimal(dms: Any, ref: str | bytes | None) -> float | None:
-    if not dms or len(dms) != 3:
-        return None
     try:
+        if not dms or len(dms) != 3:
+            return None
         deg = _rational_to_float(dms[0])
         minutes = _rational_to_float(dms[1])
         seconds = _rational_to_float(dms[2])
         decimal = deg + minutes / 60.0 + seconds / 3600.0
+        if not isfinite(decimal):
+            return None
         if isinstance(ref, bytes):
             ref = ref.decode("ascii", errors="ignore")
-        if ref and ref.strip().upper() in ("S", "W"):
+        if not isinstance(ref, str):
+            return None
+        ref_norm = ref.strip().upper()
+        if ref_norm not in ("N", "S", "E", "W"):
+            return None
+        if ref_norm in ("S", "W"):
             decimal = -decimal
         return round(decimal, 6)
-    except (TypeError, ValueError, ZeroDivisionError):
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError, AttributeError, IndexError):
         return None
 
 
@@ -73,16 +81,19 @@ def _parse_exif_datetime(raw: Any, default_tz: timezone = IST) -> str | None:
     """Parse EXIF timestamps. Naive camera times default to IST (Nanded local time)."""
     if not raw:
         return None
-    if isinstance(raw, bytes):
-        raw = raw.decode("ascii", errors="ignore")
-    text = str(raw).strip().strip("\x00")
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("ascii", errors="ignore")
+        text = str(raw).strip().strip("\x00")
+    except (TypeError, ValueError, AttributeError):
+        return None
     for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d %H:%M:%S%z"):
         try:
             dt = datetime.strptime(text, fmt)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=default_tz)
             return dt.astimezone(UTC).isoformat()
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
     return None
 
@@ -187,30 +198,41 @@ def extract_image_evidence(
         with Image.open(BytesIO(raw_bytes), formats=["PNG", "JPEG"]) as img:
             if expected_mime and Image.MIME.get(img.format or "") != expected_mime:
                 raise ValueError("Image format does not match declared MIME type")
-            exif = img.getexif()
+            if img.width * img.height > MAX_IMAGE_PIXELS:
+                raise ValueError("Image exceeds pixel limit")
             exif_time: str | None = None
             exif_lat: float | None = None
             exif_lng: float | None = None
+            try:
+                exif = img.getexif()
+            except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError):
+                exif = None
             if exif:
-                exif_sub = exif.get_ifd(EXIF_SUBTAG_EXIF) if hasattr(exif, "get_ifd") else {}
-                raw_time = (
-                    exif_sub.get(EXIF_TAG_DATETIME_ORIGINAL)
-                    or exif_sub.get(EXIF_TAG_DATETIME_DIGITIZED)
-                    or exif.get(EXIF_TAG_DATETIME)
-                )
-                exif_time = _parse_exif_datetime(raw_time, default_tz=default_tz)
+                try:
+                    exif_sub = exif.get_ifd(EXIF_SUBTAG_EXIF) if hasattr(exif, "get_ifd") else {}
+                    raw_time = (
+                        exif_sub.get(EXIF_TAG_DATETIME_ORIGINAL)
+                        or exif_sub.get(EXIF_TAG_DATETIME_DIGITIZED)
+                        or exif.get(EXIF_TAG_DATETIME)
+                    )
+                    exif_time = _parse_exif_datetime(raw_time, default_tz=default_tz)
+                except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError):
+                    exif_time = None
 
-                gps = exif.get_ifd(EXIF_TAG_GPS_IFD) if hasattr(exif, "get_ifd") else {}
-                if gps and 2 in gps and 4 in gps:
-                    lat = _dms_to_decimal(gps.get(2), gps.get(1))
-                    lng = _dms_to_decimal(gps.get(4), gps.get(3))
-                    if (
-                        lat is not None
-                        and lng is not None
-                        and -90 <= lat <= 90
-                        and -180 <= lng <= 180
-                    ):
-                        exif_lat, exif_lng = lat, lng
+                try:
+                    gps = exif.get_ifd(EXIF_TAG_GPS_IFD) if hasattr(exif, "get_ifd") else {}
+                    if gps and 2 in gps and 4 in gps:
+                        lat = _dms_to_decimal(gps.get(2), gps.get(1))
+                        lng = _dms_to_decimal(gps.get(4), gps.get(3))
+                        if (
+                            lat is not None
+                            and lng is not None
+                            and -90 <= lat <= 90
+                            and -180 <= lng <= 180
+                        ):
+                            exif_lat, exif_lng = lat, lng
+                except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError):
+                    exif_lat = exif_lng = None
 
             oriented = ImageOps.exif_transpose(img).convert("RGB")
             return ImageEvidence(
@@ -231,7 +253,7 @@ def extract_image_evidence(
 def _as_utc(value: datetime | str | None) -> datetime | None:
     if value is None:
         return None
-    dt = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
+    dt = datetime.fromisoformat(value) if isinstance(value, str) else value
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 

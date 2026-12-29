@@ -81,18 +81,6 @@ type Delivery = {
   attempts: number;
   delivery: { kind: string; department: string };
 };
-type IncidentSummary = {
-  id: string;
-  category: string;
-  status: string;
-  created: string;
-};
-type IncidentMember = {
-  id: string;
-  tracking_id: string;
-  status: string;
-  category: string;
-};
 type HotspotResponse = {
   window_days: number;
   radius_m: number;
@@ -376,28 +364,6 @@ function Overview({
   );
 }
 
-function IncidentMembers({ id }: { id: string }) {
-  const { t } = useTranslation();
-  const members = useData<IncidentMember[]>("incidents/" + id);
-  if (members.error) return <ErrorState retry={members.refetch} />;
-  if (!members.data) return <Skeleton />;
-  return (
-    <div className="stack">
-      <p>
-        {t(
-          "Each citizen keeps an individual tracking ID and status history.",
-        )}
-      </p>
-      {members.data.map((m) => (
-        <div className="row" key={m.id}>
-          <CopyID id={m.tracking_id} />
-          <span>{plain(m.status)}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function DuplicateAndHotspots({
   category,
   policies,
@@ -406,8 +372,6 @@ function DuplicateAndHotspots({
   policies: Policy[];
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const incidents = useData<IncidentSummary[]>("incidents?offset=0");
   const hotspots = useData<HotspotResponse>(
     "analytics/hotspots?window_days=365&category=" +
       encodeURIComponent(category),
@@ -419,46 +383,6 @@ function DuplicateAndHotspots({
 
   return (
     <div className="stack">
-      <section className="panel stack">
-        <h3>{t("Duplicate groups (shared incidents)")}</h3>
-        <p className="hint">
-          {t(
-            "Multiple reports linked to one physical incident share work while keeping separate citizen records.",
-          )}
-        </p>
-        {incidents.error ? (
-          <ErrorState retry={incidents.refetch} />
-        ) : !incidents.data ? (
-          <Skeleton />
-        ) : !incidents.data.length ? (
-          <EmptyState>{t("No shared incidents yet")}</EmptyState>
-        ) : (
-          incidents.data.map((inc) => (
-            <div className="panel stack" key={inc.id}>
-              <div className="row">
-                <div>
-                  <strong>{label(inc.category)}</strong>{" "}
-                  <span>· {plain(inc.status)}</span>
-                  <div>
-                    <CopyID id={inc.id} />
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    setExpanded(expanded === inc.id ? null : inc.id)
-                  }
-                >
-                  {t(expanded === inc.id ? "Hide reports" : "Show reports")}
-                </Button>
-              </div>
-              {expanded === inc.id && <IncidentMembers id={inc.id} />}
-            </div>
-          ))
-        )}
-      </section>
-
       <section className="panel stack">
         <h3>{t("Recurring hotspots vs duplicate reports")}</h3>
         {hotspots.error ? (

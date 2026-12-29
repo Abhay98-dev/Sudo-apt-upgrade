@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import pairwise
 from math import asin, cos, floor, radians, sin, sqrt
 from typing import Any
 
@@ -56,7 +57,7 @@ def _as_utc(value: datetime | str | None) -> datetime | None:
     if value is None:
         return None
     if isinstance(value, str):
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value)
     else:
         parsed = value
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
@@ -73,40 +74,42 @@ def _cell_key(lat: float, lon: float, radius_m: float) -> tuple[int, int]:
 def _cluster_incidents(
     incidents: list[dict[str, Any]], radius_m: float
 ) -> list[list[dict[str, Any]]]:
-    """Cluster nearby incidents using spatial-grid bucketing + Union-Find."""
-    n = len(incidents)
-    if not n:
+    """Cluster incidents with complete-linkage diameter cap <= radius_m.
+
+    Prevents single-linkage chaining (e.g. a 900 m line of 180 m hops being
+    reported as "within 200 m").
+    """
+    if not incidents:
         return []
-    parent = list(range(n))
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
-
+    ordered = sorted(incidents, key=lambda item: item["_created"])
+    clusters: list[list[dict[str, Any]]] = []
     buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
-    for idx, item in enumerate(incidents):
+
+    for item in ordered:
         lat, lon = float(item["latitude"]), float(item["longitude"])
         key = _cell_key(lat, lon, radius_m)
+        candidate_clusters: set[int] = set()
         for di in (-1, 0, 1):
             for dj in (-1, 0, 1):
-                for other in buckets.get((key[0] + di, key[1] + dj), ()):
-                    olat = float(incidents[other]["latitude"])
-                    olon = float(incidents[other]["longitude"])
-                    if haversine_m(lat, lon, olat, olon) <= radius_m:
-                        union(idx, other)
-        buckets[key].append(idx)
+                candidate_clusters.update(buckets.get((key[0] + di, key[1] + dj), ()))
 
-    groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for idx, item in enumerate(incidents):
-        groups[find(idx)].append(item)
-    return list(groups.values())
+        placed_idx: int | None = None
+        for cidx in sorted(candidate_clusters):
+            members = clusters[cidx]
+            if all(
+                haversine_m(lat, lon, float(m["latitude"]), float(m["longitude"])) <= radius_m
+                for m in members
+            ):
+                members.append(item)
+                placed_idx = cidx
+                break
+
+        if placed_idx is None:
+            placed_idx = len(clusters)
+            clusters.append([item])
+        buckets[key].append(placed_idx)
+
+    return clusters
 
 
 def _root_cause_hypothesis(categories: list[str], repaired_count: int) -> tuple[str, str]:
@@ -115,28 +118,41 @@ def _root_cause_hypothesis(categories: list[str], repaired_count: int) -> tuple[
         if pair.issubset(cat_set):
             return (
                 explanation,
-                "Moderate uncertainty: inferred from nearby category co-occurrence and timing, "
-                "not a physical engineering inspection. Verify underground assets on site.",
+                (
+                    "Moderate uncertainty: inferred from nearby category co-occurrence and "
+                    "timing, not a physical engineering inspection. Verify underground assets "
+                    "on site."
+                ),
             )
     if len(cat_set) == 1:
         only = next(iter(cat_set))
         if repaired_count >= 1:
             return (
-                f"Repeated {only} failures returned after earlier repair(s) at this location; "
-                "patch repairs may not be addressing the underlying asset condition.",
-                "Moderate uncertainty: repeated tickets indicate correlation in space and time, "
-                "not confirmed cause. Field inspection is required before capital work.",
+                (
+                    f"Repeated {only} failures returned after earlier repair(s) at this "
+                    "location; patch repairs may not be addressing the underlying asset condition."
+                ),
+                (
+                    "Moderate uncertainty: repeated tickets indicate correlation in space and "
+                    "time, not confirmed cause. Field inspection is required before capital work."
+                ),
             )
         return (
             f"Multiple distinct {only} incidents occurred at different times in this area.",
-            "Higher uncertainty: previous repairs are not yet confirmed complete for every "
-            "incident. Confirm work-order outcomes before classifying as chronic failure.",
+            (
+                "Higher uncertainty: previous repairs are not yet confirmed complete for every "
+                "incident. Confirm work-order outcomes before classifying as chronic failure."
+            ),
         )
     return (
-        "Multiple civic categories recurred in the same area over time; check for a shared "
-        "local asset or contractor issue.",
-        "Higher uncertainty: mixed categories can reflect coincidental proximity. "
-        "Verify exact site assets during preventive inspection.",
+        (
+            "Multiple civic categories recurred in the same area over time; check for a shared "
+            "local asset or contractor issue."
+        ),
+        (
+            "Higher uncertainty: mixed categories can reflect coincidental proximity. "
+            "Verify exact site assets during preventive inspection."
+        ),
     )
 
 
@@ -258,15 +274,28 @@ def analyze_hotspots(
 
         repaired_before_next = 0
         gaps_days: list[float] = []
-        for prev, nxt in zip(cluster, cluster[1:], strict=False):
+        # Track the most recent repaired incident per category so a repeat requires
+        # an earlier repair followed by a later incident in the SAME category.
+        last_repaired_by_cat: dict[str, dict[str, Any]] = {}
+        for prev, nxt in pairwise(cluster):
             gap = (nxt["_created"] - prev["_created"]).total_seconds() / 86_400.0
             gaps_days.append(round(gap, 1))
-            if prev["repaired"] and (
-                prev["_resolved"] is None or prev["_resolved"] <= nxt["_created"]
-            ):
+        for item in cluster:
+            matched_repeat = False
+            for cat in item["categories"]:
+                prior = last_repaired_by_cat.get(cat)
+                if prior and (
+                    prior["_resolved"] is None or prior["_resolved"] <= item["_created"]
+                ):
+                    matched_repeat = True
+                    break
+            if matched_repeat:
                 repaired_before_next += 1
+            if item["repaired"]:
+                for cat in item["categories"]:
+                    last_repaired_by_cat[cat] = item
 
-        if repaired_before_next == 0 and total_span_days < 30:
+        if repaired_before_next == 0:
             continue
 
         all_categories = sorted({c for item in cluster for c in item["categories"]})
