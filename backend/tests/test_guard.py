@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from app.ai.guard import explain, injection, screen
@@ -91,10 +93,55 @@ def test_mask_languages(text, private, kept):
         "घर 3 दिन से पानी नहीं",
         "this is very bad here",
         "GRV-10042 is still open since 01-11-2026",
+        "my name is not on the ration list",
+        "main sach bol raha hoon",
+        "as regards water supply",
+        "Dr. B. R. Ambedkar Road is broken",
     ],
 )
 def test_mask_keeps_ordinary_text(text):
     assert mask(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "private", "kept"),
+    [
+        ("My name is A. R. Khan and there is no water", ["Khan"], "and there is no water"),
+        ("My name is A.R.Khan, tap broken", ["Khan"], "tap broken"),
+        ("My name is Abdul Rahman Khan Pathan.", ["Abdul", "Rahman", "Khan", "Pathan"], ""),
+        ("मेरा नाम अब्दुल रहमान खान पठान है", ["अब्दुल", "रहमान", "खान", "पठान"], ""),
+        ("my name is Nilu Khare. Tap broken", ["Nilu", "Khare"], "Tap broken"),
+        ("माझे नाव नीलू खरे आहे. नळ बंद", ["नीलू", "खरे"], "नळ बंद"),
+        ("my name is Ravi Bolke", ["Ravi", "Bolke"], ""),
+        ("my name is রবি পাটিল", ["রবি", "পাটিল"], ""),
+        ("my name is રવિ પટેલ. No water", ["રવિ", "પટેલ"], "No water"),
+        ("My name is Ravi S/o Suresh Patil, no water", ["Ravi", "Suresh", "Patil"], "no water"),
+        ("my name is Ravi (Raju) Patil. Tap broken", ["Ravi", "Raju", "Patil"], "Tap broken"),
+        ("My name is Md. Rafiq Shaikh", ["Rafiq", "Shaikh"], ""),
+        ("Smt. Sunita Ramesh Patil has no water", ["Sunita", "Ramesh", "Patil"], "has no water"),
+        ("No water.\nRegards,\nA R Khan", ["Khan"], "No water"),
+        ("Name: Ravi Patil\nWard 3 tap broken", ["Ravi", "Patil"], "Ward 3 tap broken"),
+        ("my name is Ravi ghar no 12 paani nahi", ["Ravi", "12"], "paani nahi"),
+        ("my name is Ravi, case GRV-10042", ["Ravi"], "GRV-10042"),
+    ],
+)
+def test_mask_whole_name(text, private, kept):
+    out = mask(text)
+    assert not [p for p in private if p in out], out
+    assert kept in out
+
+
+@pytest.mark.parametrize("check", [mask, injection])
+@pytest.mark.parametrize("fill", [" ", "\t", "\n", " \n", "\u00a0", ".", "a ", "A. "])
+@pytest.mark.parametrize(
+    "start", ["", "my name is", "name:", "regards", "ghar", "house no", "ignore"]
+)
+def test_long_filler_is_quick(check, fill, start):
+    # A report can be 5,000 characters. Before the fix 600 took seconds.
+    text = (start + fill * 5000)[:4997] + " q!"
+    began = time.perf_counter()
+    check(text)
+    assert time.perf_counter() - began < 2
 
 
 @pytest.mark.parametrize(

@@ -139,7 +139,8 @@ def workflow(event, usage):
         text = g["original_text"] + " " + " ".join(a["note"] for a in answers)
         # The complaint carries on as normal. Only the order inside it is set aside.
         parts = [g["original_text"], *(a["note"] for a in answers)]
-        kinds = [k for k in guard.REASONS if any(k in guard.injection(p) for p in parts)]
+        found = [guard.injection(p) for p in parts]
+        kinds = [k for k in guard.REASONS if any(k in f for f in found)]
         if kinds:
             evidence["instructions"] = kinds
             with db.begin() as s:
