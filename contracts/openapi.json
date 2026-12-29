@@ -1676,6 +1676,17 @@
           },
           {
             "in": "query",
+            "name": "tracking",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 80,
+              "title": "Tracking",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
@@ -2238,6 +2249,17 @@
             "schema": {
               "default": "",
               "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tracking",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 80,
+              "title": "Tracking",
               "type": "string"
             }
           },

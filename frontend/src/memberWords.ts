@@ -56,6 +56,8 @@ export const memberWords: Record<string, [string, string]> = {
     "मानवीय हस्तक्षेप आवश्यक है",
     "मानवी हस्तक्षेप आवश्यक आहे",
   ],
+  "Before photo": ["पहले की तस्वीर", "आधीचा फोटो"],
+  "Add before photo": ["पहले की तस्वीर जोड़ें", "आधीचा फोटो जोडा"],
   "Before and after photos required": [
     "पहले और बाद की तस्वीरें आवश्यक हैं",
     "आधीचे व नंतरचे फोटो आवश्यक आहेत",
