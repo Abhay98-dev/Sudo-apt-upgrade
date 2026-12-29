@@ -141,6 +141,8 @@ def transfer_task(
         raise ValueError("Transfer reason is required.")
     if task.status in ("DONE", "ESCALATED"):
         raise ValueError(f"Task {task.id} cannot be transferred in status {task.status}.")
+    if to_dept == task.department and to_owner == task.owner:
+        raise ValueError("Task is already assigned to that department and owner.")
 
     relevant = [
         h for h in history if h.task_id == task.id and h.progress_version == task.progress_version

@@ -42,7 +42,9 @@ def _textured_image(seed: int, size: tuple[int, int] = (240, 180)) -> Image.Imag
         draw.rectangle([i, (i + seed * 13) % (size[1] - 30), i + 18, size[1] - 10], fill=color)
     for j in range(12, size[1], 36):
         draw.line([0, j, size[0], (j * 2 + seed * 7) % size[1]], fill=(250, 240, 220), width=3)
-    draw.ellipse([20 + (seed % 5) * 18, 25, 95 + (seed % 5) * 18, 100], outline=(10, 10, 10), width=4)
+    draw.ellipse(
+        [20 + (seed % 5) * 18, 25, 95 + (seed % 5) * 18, 100], outline=(10, 10, 10), width=4
+    )
     return img
 
 
@@ -235,7 +237,9 @@ def test_ext04_plausible_repair_vs_reused_cropped_and_missing_exif():
     # Cropped copy + far GPS -> suspicious.
     base_img = _textured_image(3, size=(300, 220))
     crop_img = base_img.crop((45, 33, 255, 187))  # Exact center 70% crop!
-    base_ev = extract_image_evidence(_jpeg_bytes(base_img, exif_time="2026:12:28 11:00:00", gps=pin))
+    base_ev = extract_image_evidence(
+        _jpeg_bytes(base_img, exif_time="2026:12:28 11:00:00", gps=pin)
+    )
     crop_ev = extract_image_evidence(
         _jpeg_bytes(crop_img, exif_time="2026:12:29 11:00:00", gps=(19.2000, 77.4000))
     )
@@ -264,9 +268,30 @@ def test_ext04_plausible_repair_vs_reused_cropped_and_missing_exif():
     assert len(uncertain_report.uncertain) >= 3
     assert uncertain_report.needs_human_review is True
 
-    # Citizen-safe sanitizer strips staff-only EXIF metadata.
+    # Citizen-safe sanitizer recursively strips staff-only EXIF metadata.
     clean = sanitize_for_citizen(after_ok_ev.to_staff_dict())
     assert "exif_lat" not in clean and "exif_lng" not in clean and "exif_time" not in clean
+    clean_report = sanitize_for_citizen(ok_report.to_staff_dict())
+    assert "gps_distance_m" not in clean_report
+    assert "gps_distance_m" not in clean_report["details"]
+
+    # Naive EXIF camera time is interpreted as IST (+05:30), catching 4h-stale photos.
+    complaint_14_ist = datetime(2026, 12, 29, 8, 30, tzinfo=UTC)  # 14:00 IST
+    stale_10_ist_ev = extract_image_evidence(
+        _jpeg_bytes(_textured_image(11), exif_time="2026:12:29 10:00:00", gps=pin)
+    )
+    stale_report = verify_resolution_evidence(
+        after=stale_10_ist_ev,
+        before=None,
+        complaint_created=complaint_14_ist,
+        incident_pin=pin,
+        evidence_mode="officer_note",
+    )
+    assert any("precedes" in s.lower() for s in stale_report.suspicious)
+
+    # Declared MIME mismatch is rejected before heavy hashing work.
+    with pytest.raises(ValueError, match="Invalid image"):
+        extract_image_evidence(after_ok_raw, expected_mime="image/png")
 
 
 # ---------------------------------------------------------------------------
@@ -336,12 +361,29 @@ def test_ext03_loop_stop_and_cycle_validation():
     assert rec.to_owner == "senior-1"
     assert len(history) == 2
 
+    # No-op self-transfer is rejected without inflating transfer_count.
+    with pytest.raises(ValueError, match="already assigned"):
+        transfer_task(
+            LinkedTask(id="t-noop", gid="g", title="Valve", department="D002", owner="u-a"),
+            [],
+            to_dept="D002",
+            to_owner="u-a",
+            reason="No change",
+            senior_officer="s1",
+        )
+
     # Making progress resets loop guard for legitimate future hand-off.
     task2 = LinkedTask(id="t2", gid="gid-3", title="Pipe + road", department="D002", owner="u-a")
     hist2: list[TransferRecord] = []
-    assert transfer_task(task2, hist2, to_dept="D001", to_owner="u-b", reason="Step 1", senior_officer="s1")[0] is False
+    loop1, _ = transfer_task(
+        task2, hist2, to_dept="D001", to_owner="u-b", reason="Step 1", senior_officer="s1"
+    )
+    assert loop1 is False
     record_progress([task2], "t2")
-    assert transfer_task(task2, hist2, to_dept="D002", to_owner="u-a", reason="Follow-up", senior_officer="s1")[0] is False
+    loop2, _ = transfer_task(
+        task2, hist2, to_dept="D002", to_owner="u-a", reason="Follow-up", senior_officer="s1"
+    )
+    assert loop2 is False
 
     # Circular DAG rejected cleanly.
     with pytest.raises(ValueError, match="Circular"):
@@ -359,7 +401,9 @@ def test_ext03_loop_stop_and_cycle_validation():
 
 
 def test_b11_jobs_finish_keeps_terminal_resume_in_review_queue():
-    jobs_src = (Path(__file__).resolve().parents[1] / "app/workers/jobs.py").read_text(encoding="utf-8")
+    jobs_src = (Path(__file__).resolve().parents[1] / "app/workers/jobs.py").read_text(
+        encoding="utf-8"
+    )
     tree = ast.parse(jobs_src)
     assert tree is not None
     assert "keep_in_review = bool(terminal and e[\"kind\"] == \"resume\")" in jobs_src

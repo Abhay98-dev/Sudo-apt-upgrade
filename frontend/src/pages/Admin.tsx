@@ -963,7 +963,26 @@ export default function Admin() {
             </>
           )}
           {tab === "Duplicates & Hotspots" && (
-            <DuplicateAndHotspots category={category} policies={policies} />
+            <>
+              <select
+                className="filter"
+                value={category}
+                aria-label={t("Category")}
+                onChange={(e) => set(e.target.value)}
+              >
+                <option value="">
+                  {t("All routine categories (shows cross-category causes)")}
+                </option>
+                {policies
+                  .filter((p) => !p.restricted)
+                  .map((p) => (
+                    <option key={p.category} value={p.category}>
+                      {p.title ? t(p.title) : plain(p.category)}
+                    </option>
+                  ))}
+              </select>
+              <DuplicateAndHotspots category={category} policies={policies} />
+            </>
           )}
           {tab === "Categories & SLA" && (
             <Categories

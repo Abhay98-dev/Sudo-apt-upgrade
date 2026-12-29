@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from math import asin, cos, radians, sin, sqrt
+from math import asin, cos, floor, radians, sin, sqrt
 from typing import Any
 
 EARTH_RADIUS_M = 6_371_000.0
@@ -67,10 +67,12 @@ def _cell_key(lat: float, lon: float, radius_m: float) -> tuple[int, int]:
     lat_step = max(radius_m / 111_320.0, 1e-6)
     cos_lat = max(cos(radians(lat)), 0.1)
     lon_step = max(radius_m / (111_320.0 * cos_lat), 1e-6)
-    return int(lat // lat_step), int(lon // lon_step)
+    return floor(lat / lat_step), floor(lon / lon_step)
 
 
-def _cluster_incidents(incidents: list[dict[str, Any]], radius_m: float) -> list[list[dict[str, Any]]]:
+def _cluster_incidents(
+    incidents: list[dict[str, Any]], radius_m: float
+) -> list[list[dict[str, Any]]]:
     """Cluster nearby incidents using spatial-grid bucketing + Union-Find."""
     n = len(incidents)
     if not n:
@@ -247,7 +249,9 @@ def analyze_hotspots(
         if len(cluster) < config.min_incidents:
             continue
         cluster.sort(key=lambda c: c["_created"])
-        total_span_days = (cluster[-1]["_created"] - cluster[0]["_created"]).total_seconds() / 86_400.0
+        total_span_days = (
+            cluster[-1]["_created"] - cluster[0]["_created"]
+        ).total_seconds() / 86_400.0
         if total_span_days < config.min_gap_days:
             # Close in time without prior repair => likely concurrent reports, not recurrence.
             continue
@@ -257,7 +261,9 @@ def analyze_hotspots(
         for prev, nxt in zip(cluster, cluster[1:], strict=False):
             gap = (nxt["_created"] - prev["_created"]).total_seconds() / 86_400.0
             gaps_days.append(round(gap, 1))
-            if prev["repaired"] and (prev["_resolved"] is None or prev["_resolved"] <= nxt["_created"]):
+            if prev["repaired"] and (
+                prev["_resolved"] is None or prev["_resolved"] <= nxt["_created"]
+            ):
                 repaired_before_next += 1
 
         if repaired_before_next == 0 and total_span_days < 30:
@@ -316,8 +322,10 @@ def analyze_hotspots(
                     "action": "PREVENTIVE_INSPECTION",
                     "recommended_categories": all_categories,
                     "summary": (
-                        f"Schedule one root-cause site inspection covering {', '.join(all_categories)} "
-                        f"near ({round(avg_lat, 3)}, {round(avg_lon, 3)}) before approving another patch repair."
+                        "Schedule one root-cause site inspection covering "
+                        f"{', '.join(all_categories)} near "
+                        f"({round(avg_lat, 3)}, {round(avg_lon, 3)}) "
+                        "before approving another patch repair."
                     ),
                 },
             }

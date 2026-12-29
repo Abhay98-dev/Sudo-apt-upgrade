@@ -109,7 +109,7 @@ def upload(
         try:
             # Ext 04: extract EXIF time/GPS, hashes, and sharpness BEFORE sanitize() strips EXIF.
             # Persisting staff-only metadata to DB columns waits for migration 008.
-            _evidence = extract_image_evidence(content)
+            _evidence = extract_image_evidence(content, expected_mime=row["mime"])
             import structlog
 
             structlog.get_logger().info(

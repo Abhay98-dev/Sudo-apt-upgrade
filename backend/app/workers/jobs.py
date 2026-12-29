@@ -194,6 +194,9 @@ def finish(s, e, usage, error=None):
                     o=e["org"],
                     r=e["payload"].get("review"),
                 )
+                prior_ev = (
+                    prior["evidence"] if prior and isinstance(prior["evidence"], dict) else {}
+                )
                 s.run(
                     """insert into human_reviews(org,gid,case_version,proposal,reason,evidence)
                     values(:o,:g,:v,cast(:p as jsonb),:reason,cast(:ev as jsonb))
@@ -203,7 +206,7 @@ def finish(s, e, usage, error=None):
                     v=e["payload"]["version"],
                     p=json.dumps(prior["proposal"]) if prior else "null",
                     reason=f"Resume failed ({error}); manual review required",
-                    ev=json.dumps(prior["evidence"], default=str) if prior else "{}",
+                    ev=json.dumps(prior_ev, default=str),
                 )
             if updated and terminal:
                 emit(s, e["org"], e["gid"], "notify", role="reviewer", message="MANUAL_REQUIRED")

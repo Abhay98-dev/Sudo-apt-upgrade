@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
 from math import asin, cos, radians, sin, sqrt
 from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 EXIF_TAG_DATETIME_ORIGINAL = 36867
 EXIF_TAG_DATETIME_DIGITIZED = 36868
@@ -67,7 +69,8 @@ def _dms_to_decimal(dms: Any, ref: str | bytes | None) -> float | None:
         return None
 
 
-def _parse_exif_datetime(raw: Any) -> str | None:
+def _parse_exif_datetime(raw: Any, default_tz: timezone = IST) -> str | None:
+    """Parse EXIF timestamps. Naive camera times default to IST (Nanded local time)."""
     if not raw:
         return None
     if isinstance(raw, bytes):
@@ -77,7 +80,7 @@ def _parse_exif_datetime(raw: Any) -> str | None:
         try:
             dt = datetime.strptime(text, fmt)
             if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=UTC)
+                dt = dt.replace(tzinfo=default_tz)
             return dt.astimezone(UTC).isoformat()
         except ValueError:
             continue
@@ -172,11 +175,18 @@ class ImageEvidence:
         }
 
 
-def extract_image_evidence(raw_bytes: bytes) -> ImageEvidence:
+def extract_image_evidence(
+    raw_bytes: bytes,
+    *,
+    expected_mime: str | None = None,
+    default_tz: timezone = IST,
+) -> ImageEvidence:
     """Extract integrity hashes, sharpness, and EXIF time/GPS BEFORE sanitization."""
     sha = hashlib.sha256(raw_bytes).hexdigest()
     try:
         with Image.open(BytesIO(raw_bytes), formats=["PNG", "JPEG"]) as img:
+            if expected_mime and Image.MIME.get(img.format or "") != expected_mime:
+                raise ValueError("Image format does not match declared MIME type")
             exif = img.getexif()
             exif_time: str | None = None
             exif_lat: float | None = None
@@ -188,13 +198,18 @@ def extract_image_evidence(raw_bytes: bytes) -> ImageEvidence:
                     or exif_sub.get(EXIF_TAG_DATETIME_DIGITIZED)
                     or exif.get(EXIF_TAG_DATETIME)
                 )
-                exif_time = _parse_exif_datetime(raw_time)
+                exif_time = _parse_exif_datetime(raw_time, default_tz=default_tz)
 
                 gps = exif.get_ifd(EXIF_TAG_GPS_IFD) if hasattr(exif, "get_ifd") else {}
                 if gps and 2 in gps and 4 in gps:
                     lat = _dms_to_decimal(gps.get(2), gps.get(1))
                     lng = _dms_to_decimal(gps.get(4), gps.get(3))
-                    if lat is not None and lng is not None and -90 <= lat <= 90 and -180 <= lng <= 180:
+                    if (
+                        lat is not None
+                        and lng is not None
+                        and -90 <= lat <= 90
+                        and -180 <= lng <= 180
+                    ):
                         exif_lat, exif_lng = lat, lng
 
             oriented = ImageOps.exif_transpose(img).convert("RGB")
@@ -304,15 +319,18 @@ def verify_resolution_evidence(
             crop_hit, crop_dist, crop_label = _crop_similarity_hit(after, asdict(before))
             if full_dist <= DHASH_EXACT_OR_RECOMPRESSED_MAX:
                 report.suspicious.append(
-                    f"After photo is nearly identical to the before photo (perceptual distance {full_dist})."
+                    "After photo is nearly identical to the before photo "
+                    f"(perceptual distance {full_dist})."
                 )
             elif crop_hit:
                 report.suspicious.append(
-                    f"After photo may be a cropped copy of the before photo ({crop_label}, distance {crop_dist})."
+                    "After photo may be a cropped copy of the before photo "
+                    f"({crop_label}, distance {crop_dist})."
                 )
             else:
                 report.matched.append(
-                    "After photo shows visual difference from the before photo (not an exact or cropped copy)."
+                    "After photo shows visual difference from the before photo "
+                    "(not an exact or cropped copy)."
                 )
 
     # 3. Archive reuse check across other cases.
@@ -322,7 +340,10 @@ def verify_resolution_evidence(
             report.suspicious.append(f"Exact photo file was already used on case {ref_id}.")
             break
         other_hash = str(item.get("dhash") or "")
-        if other_hash and hamming_distance(after.dhash, other_hash) <= DHASH_EXACT_OR_RECOMPRESSED_MAX:
+        if (
+            other_hash
+            and hamming_distance(after.dhash, other_hash) <= DHASH_EXACT_OR_RECOMPRESSED_MAX
+        ):
             report.suspicious.append(
                 f"Photo visually matches a previously submitted image from case {ref_id}."
             )
@@ -339,7 +360,8 @@ def verify_resolution_evidence(
     after_dt = _as_utc(after.exif_time)
     if after_dt is None:
         report.uncertain.append(
-            "EXIF capture timestamp is missing; ask for corroborating evidence (does not prove wrongdoing)."
+            "EXIF capture timestamp is missing; ask for corroborating evidence "
+            "(does not prove wrongdoing)."
         )
     elif created_dt is not None:
         skew_s = DEFAULT_TIME_SKEW_MINUTES * 60
@@ -353,7 +375,8 @@ def verify_resolution_evidence(
     # 5. EXIF GPS distance check (missing => uncertain, NOT cheating).
     if after.exif_lat is None or after.exif_lng is None:
         report.uncertain.append(
-            "EXIF GPS location is missing; verify site location manually (does not prove wrongdoing)."
+            "EXIF GPS location is missing; verify site location manually "
+            "(does not prove wrongdoing)."
         )
     elif incident_pin is not None:
         dist = _haversine_m(after.exif_lat, after.exif_lng, incident_pin[0], incident_pin[1])
@@ -389,13 +412,23 @@ def verify_resolution_evidence(
         )
     report.details = {
         "evidence_mode": evidence_mode,
-        "exif_note": "EXIF metadata can be edited and is treated as supporting evidence, not proof.",
+        "exif_note": (
+            "EXIF metadata can be edited and is treated as supporting evidence, not proof."
+        ),
         "gps_distance_m": report.gps_distance_m,
     }
     return report
 
 
 def sanitize_for_citizen(payload: dict[str, Any]) -> dict[str, Any]:
-    """Strip staff-only EXIF metadata before returning or exporting any payload."""
+    """Recursively strip staff-only EXIF metadata before returning or exporting."""
     blocked = {"exif_lat", "exif_lng", "exif_time", "gps_distance_m"}
-    return {k: v for k, v in payload.items() if k not in blocked}
+
+    def _clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: _clean(v) for k, v in value.items() if k not in blocked}
+        if isinstance(value, list):
+            return [_clean(item) for item in value]
+        return value
+
+    return _clean(payload)
