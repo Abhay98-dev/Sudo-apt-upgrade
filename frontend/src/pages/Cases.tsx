@@ -698,7 +698,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     registry.data?.officers.filter(
       (o) =>
         o.available &&
-        o.tier === g.level &&
+        (o.tier ?? 0) === g.level &&
         o.department === policy?.department &&
         (!(g.restricted || policy?.restricted) || o.restricted) &&
         (incident || o.workload < o.capacity),

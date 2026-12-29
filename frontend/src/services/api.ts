@@ -102,7 +102,7 @@ export type Registry = {
     radius: number;
   }[];
   officers: {
-    tier: number;
+    tier?: number;
     department: string;
     uid: string;
     workload: number;

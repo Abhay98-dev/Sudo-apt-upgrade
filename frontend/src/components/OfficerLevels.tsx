@@ -53,7 +53,7 @@ export function OfficerLevels() {
           <option value="">{t("Select")}</option>
           {officers.map((r) => (
             <option key={r.uid} value={r.uid}>
-              {department(r.department)} · {short(r.uid)} · {t(names[r.tier])}
+              {department(r.department)} · {short(r.uid)} · {t(names[r.tier ?? 0])}
             </option>
           ))}
         </select>
