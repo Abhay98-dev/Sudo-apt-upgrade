@@ -4,13 +4,16 @@ from uuid import uuid4
 
 import pytest
 from PIL import Image
+from pydantic import ValidationError
 from test_agents import confirm, draft, master, run  # noqa: F401
 from test_cases import base
 
 from app.ai import monitor
 from app.ai.agents import PredictiveIntelligence
 from app.ai.retrieval import ingest
+from app.core.config import Settings
 from app.core.database import db
+from app.modules import dispatch
 from app.modules.common import sensitive
 from app.modules.media import sanitize
 from app.modules.sla import scan
@@ -33,14 +36,33 @@ def count_calls(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "text", ["The minor canal is leaking", "minor road damage", "Minor irrigation channel blocked"]
+    "text",
+    [
+        "The minor canal is leaking.",
+        "minor road damage",
+        "Minor irrigation channel blocked",
+        "Minor canals and minor distributaries are dry",
+        "Minor canal near girls school is blocked",
+    ],
 )
 def test_minor_infrastructure_is_not_sensitive(text):
     assert not sensitive(text)
 
 
 @pytest.mark.parametrize(
-    "text", ["a minor girl was hurt", "a minor was hurt", "children abused", "A MINOR."]
+    "text",
+    [
+        "a minor girl was hurt",
+        "a minor was hurt",
+        "children abused",
+        "A MINOR.",
+        "A minor repairing a water main was injured.",
+        "We saw a minor repair the pump.",
+        "A minor bridged the live terminals.",
+        "A minor road worker was injured.",
+        "A minor canal cleaning labourer was injured.",
+        "The minor canal is leaking and a minor was injured.",
+    ],
 )
 def test_minor_person_stays_sensitive(text):
     assert sensitive(text)
@@ -97,6 +119,86 @@ def test_one_failed_monitor_does_not_stop_the_scan(master, monkeypatch):  # noqa
         waiting = s.one("select count(*) n from grievances where scanned is null")["n"]
     assert [str(r["gid"]) for r in warned] == [good]
     assert waiting == 0
+
+
+def test_one_failed_escalation_does_not_stop_the_scan(master, monkeypatch):  # noqa: F811
+    c = master()
+    bad = assigned(c)
+    late, healthy = (confirm(c, draft(c)).json()["id"] for _ in range(2))
+    with db.begin() as s:
+        s.run(
+            """update grievances g set officer=b.officer,status='ASSIGNED',priority=b.priority,
+            category=b.category,policy_version=b.policy_version from grievances b
+            where b.id=:b and g.id<>:b""",
+            b=bad,
+        )
+        # The failing case is the oldest, so the scan reaches it first.
+        s.run("update grievances set scanned=null,due=now()-interval '3 hours' where id=:i", i=bad)
+        s.run("update grievances set scanned=null,due=now()-interval '2 hours' where id=:i", i=late)
+        s.run(
+            "update grievances set scanned=null,due=now()+interval '10 minutes' where id=:i",
+            i=healthy,
+        )
+    real = dispatch.schedule
+
+    def flaky(s, g, kind, level=None):
+        if str(g["id"]) == bad and kind == "GRIEVANCE_ESCALATED":
+            s.run("select 1/0")
+        return real(s, g, kind, level)
+
+    monkeypatch.setattr(dispatch, "schedule", flaky)
+
+    def state():
+        with db() as s:
+            levels = s.rows("select id,level from grievances")
+            sent = s.rows("select gid,level from escalations")
+        return {str(r["id"]): r["level"] for r in levels}, {
+            (str(r["gid"]), r["level"]) for r in sent
+        }
+
+    assert scan() == 1
+    levels, sent = state()
+    assert levels == {bad: 0, late: 1, healthy: 0}
+    assert sent == {(late, 1), (healthy, 0)}
+    # Nothing was recorded for the failed case, so the next scan retries it.
+    monkeypatch.setattr(dispatch, "schedule", real)
+    assert scan() == 1
+    levels, sent = state()
+    assert levels[bad] == 1 and (bad, 1) in sent
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8000/mock-api/work-orders",
+        "http://localhost:9000/mock-api/work-orders",
+        "http://[::1]:8000/mock-api/work-orders",
+        "https://api.example.org/mock-api/work-orders",
+    ],
+)
+def test_trusted_dispatch_url_is_accepted(url):
+    hosts = ["api.example.org"]
+    assert Settings(_env_file=None, dispatch_url=url, dispatch_allowed_hosts=hosts)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.example.org/mock-api/work-orders",
+        "http://10.0.0.5:8000/mock-api/work-orders",
+        "https://other.example.org/mock-api/work-orders",
+        "https://api.example.org.evil.test/mock-api/work-orders",
+        "http://127.0.0.1@evil.test/mock-api/work-orders",
+        "https://user:hidden-value@api.example.org/mock-api/work-orders",
+        "ftp://127.0.0.1/mock-api/work-orders",
+        "/mock-api/work-orders",
+        "",
+    ],
+)
+def test_untrusted_dispatch_url_is_rejected(url):
+    with pytest.raises(ValidationError) as error:
+        Settings(_env_file=None, dispatch_url=url, dispatch_allowed_hosts=["api.example.org"])
+    assert "DISPATCH_URL" in str(error.value) and "hidden-value" not in str(error.value)
 
 
 def test_unwarned_case_waits_five_minutes(master, monkeypatch):  # noqa: F811

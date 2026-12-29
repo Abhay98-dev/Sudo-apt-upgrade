@@ -1,4 +1,7 @@
-"""Loopback-only departmental integration. CSV channel IDs are opaque data."""
+"""Mock departmental integration. CSV channel IDs are opaque data.
+
+Settings only accept a loopback address or an approved HTTPS host as DISPATCH_URL.
+"""
 
 import json
 import secrets

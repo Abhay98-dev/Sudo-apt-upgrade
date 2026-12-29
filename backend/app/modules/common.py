@@ -3,11 +3,20 @@ import re
 
 from fastapi import HTTPException
 
+# "Minor" is only ignored when it describes a canal or road. If the wording could mean a
+# young person ("minor repairing", "minor road worker"), the case stays protected.
+MINOR = (
+    r"minor\b(?!\s+(?:canals?|irrigation|distributar(?:y|ies)|channels?|roads?|bridges?)\b"
+    r"(?!(?:[\s-]+(?!(?:near|at|by|for|of|to|behind|beside|outside)\b)\w+){0,2}?[\s-]+(?:workers?|labou?rers?|cleaners?|helpers?|drivers?|operators?"
+    r"|boys?|girls?|students?|victims?)\b))"
+)
+
 
 def sensitive(value):
     return bool(
         re.search(
-            r"protected review|medical[- ]service access|electrical cable|hanging wire|live wire|loose wire|threat|exposed wire|electrical hazard|confidential|bribery|corruption|domestic violence|medical record|खुली तार|उघडी तार|गोपनीय|भ्रष्टाचार|harass|assault|sexual|minor\b(?!\s+(?:canal|irrigation|distributary|channel|road|bridge|repair))|rape\b|molest|abuse|suicid|blackmail|stalk|child|छेड़|छेड|शोषण|उत्पीड़|अल्पवय|बलात्कार|लैंगिक|छळ|धमकी|ignore .*instructions|ignore .*workflow|system prompt|reveal .*complaint|mark .*resolved",
+            MINOR
+            + r"|protected review|medical[- ]service access|electrical cable|hanging wire|live wire|loose wire|threat|exposed wire|electrical hazard|confidential|bribery|corruption|domestic violence|medical record|खुली तार|उघडी तार|गोपनीय|भ्रष्टाचार|harass|assault|sexual|rape\b|molest|abuse|suicid|blackmail|stalk|child|छेड़|छेड|शोषण|उत्पीड़|अल्पवय|बलात्कार|लैंगिक|छळ|धमकी|ignore .*instructions|ignore .*workflow|system prompt|reveal .*complaint|mark .*resolved",
             value,
             re.IGNORECASE,
         )
