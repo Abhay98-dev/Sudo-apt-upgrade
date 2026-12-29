@@ -120,6 +120,9 @@ def read_policy(root, generation):
             cats[k]["local_rules"][t] = dict(
                 r, department=d["department_name"], channel=d["mock_webhook_id"]
             )
+        expected = {2: (40, 160, 4), 3: (50, 200, 6), 4: (60, 240, 8)}
+        if len(depts) != 28 or (len(cats), len(local), len(fields)) != expected[generation]:
+            raise ValueError(f"Incomplete V{generation} policy snapshot")
     return depts, cats
 
 

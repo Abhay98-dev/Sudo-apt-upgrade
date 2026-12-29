@@ -115,6 +115,12 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
         from app.modules.policy import for_case
 
         live = for_case(m, g)
+        if live["missing"] and actor and actor.role == "reviewer":
+            from app.modules.live_policy import bind
+
+            check(not live["protected"] or actor.restricted, "Restricted reviewer required", 403)
+            bind(s, g, m, g["policy_answers"])
+            return
         check(not live["missing"], "Missing policy details")
         deadline = live["due"]
         if m["identity_hiding"] or m["sensitive"]:

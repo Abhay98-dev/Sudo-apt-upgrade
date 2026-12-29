@@ -228,6 +228,10 @@ def detail(s, user, gid):
         m = rules(s, user.org).get(g["category"])
         if m and m["version"] == g["policy_version"]:
             data["policy"] = public_policy(for_case(m, g))
+            if user.role == "citizen" and m.get("evidence_mode") == "before_after":
+                from app.modules.live_policy import needs_photo
+
+                data["policy"]["needs_photo"] = needs_photo(s, g)
             if user.role != "citizen" and not g["identity_hidden"]:
                 data["policy"]["answers"] = g["policy_answers"]
     data["human_intervention_required"] = g["human_intervention_required"]
@@ -394,8 +398,13 @@ def change(s, user, gid, body):
                 category=updated.category,
                 revision=updated.revision,
             )
-            g = transition(s, g, "TRIAGE", "QUEUED", u)
-            emit(s, o, gid, "analyze", version=g["version"])
+            from app.catalog import rules
+            from app.modules.live_policy import bind
+
+            g = bind(s, get(s, user, gid), rules(s, o)[updated.category], {})
+            if not g["policy_pending"]:
+                g = transition(s, g, "TRIAGE", "QUEUED", u)
+                emit(s, o, gid, "analyze", version=g["version"])
         elif a == "reply":
             check(st == "AWAITING_CLARIFICATION" and n)
             s.run(

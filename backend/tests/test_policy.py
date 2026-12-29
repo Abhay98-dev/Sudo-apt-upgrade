@@ -121,3 +121,92 @@ def test_policy_validation():
         cats["C001"], "Nanded", None, {"access_blocked": "maybe", "days_seen": -1, "landmark": " "}
     )
     assert len(p["missing"]) == 3 and p["escalation_hours"] == [12, 6]
+
+
+def test_overdue_assignment_transfer(master):  # noqa: F811
+    from test_cases import act
+
+    from app.modules.registry import Roster, roster
+    from app.seed import demo_id
+
+    o = settings.org_id
+    with db.begin() as s:
+        roster(s, o, Roster(uid=demo_id("WATER"), department="Public Works Department", capacity=5))
+    g = confirm(master(), draft(master(), "C001", "Potholes / damaged roads")).json()
+    route = {
+        "category": "C001",
+        "priority": "HIGH",
+        "policy_version": 1,
+        "officer": str(demo_id("WATER")),
+    }
+    result = act(master("reviewer"), g, "assign", route=route)
+    assert result.is_success, result.text
+    with db.begin() as s:
+        s.run("update grievances set created=now()-interval '9 days',due=now()-interval '4 days'")
+        before = s.one("select count(*) n from historical_cases")["n"]
+    assert activate(master, 2)
+    assert not activate(master, 2)
+    with db() as s:
+        r = s.one("select * from grievances")
+        assert r["due"] < datetime.now(r["due"].tzinfo)
+        assert r["due"] == r["created"] + timedelta(days=4)
+        assert r["effective_department"] == "Road Inspection Cell" and r["officer"] is None
+        assert s.one("select count(*) n from assignments where ended is null")["n"] == 0
+        assert s.one("select count(*) n from outbox_events where kind='department'")["n"] == 1
+        assert s.one("select count(*) n from historical_cases")["n"] == before
+        assert s.one("select count(*) n from policy_changes")["n"] == 1
+    assert master("WATER").get(base + "/" + g["id"]).status_code == 404
+
+
+def test_protection_update(master):  # noqa: F811
+    old = read()[2]
+    later = read(PACK / "V2")[2]
+    code = next(
+        k
+        for k, m in old.items()
+        if not m["sensitive"]
+        and not m["identity_hiding"]
+        and (later[k]["sensitive"] or later[k]["identity_hiding"])
+    )
+    g = confirm(master(), draft(master(), code, "The service has stopped")).json()
+    assert not g["restricted"]
+    assert activate(master, 2)
+    path = base + "/" + g["id"]
+    assert master("admin").get(path).status_code == 404
+    assert "The service has stopped" not in master("reviewer").get(path).text
+    assert master().get(path).json()["original_text"] == "The service has stopped"
+
+
+def test_moved_history_and_missing_photo(master):  # noqa: F811
+    from uuid import uuid4
+
+    from app.ai.agents import CaseMemory, Context
+
+    g = confirm(master(), draft(master(), "C001", "Potholes / damaged roads")).json()
+    activate(master, 2)
+    activate(master, 3)
+    path = base + "/" + g["id"]
+    case = master().get(path).json()
+    assert case["policy"]["needs_photo"]
+    aid = (
+        master().post("/api/v1/uploads/sign", json={"mime": "image/png", "size": 456}).json()["id"]
+    )
+    payload = {"version": case["version"], "attachment": aid}
+    assert master().post(path + "/before-photo", json=payload).status_code == 422
+    with db.begin() as s:
+        s.run("update attachments set verified=true where id=:id", id=aid)
+        sample = s.one("select description from historical_cases where category='C001' limit 1")
+        context = Context(
+            org=settings.org_id,
+            gid=g["id"],
+            trace=uuid4(),
+            category="C001",
+            summary=sample["description"],
+        )
+        assert CaseMemory().run(s, context, True).history
+        assert not s.one("""select 1 from precedents p join catalogs using(org,revision)
+        join master m on m.org=p.org and m.revision=p.revision and m.code=p.category
+        where active and p.case_id is not null and ((m.data->>'sensitive')::boolean or (m.data->>'identity_hiding')::boolean)""")
+    assert master().post(path + "/before-photo", json=payload).is_success
+    assert master().post(path + "/before-photo", json=payload).status_code == 409
+    assert not master().get(path).json()["policy"]["needs_photo"]
