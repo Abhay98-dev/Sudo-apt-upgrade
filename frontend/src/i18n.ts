@@ -1,6 +1,22 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 const words: Record<string, [string, string]> = {
+  "Service needs review": ["सेवा की जाँच आवश्यक है", "सेवा तपासणे आवश्यक आहे"],
+  "Choose a service above to help route your report. If you submit without one, a reviewer will need to ask for clarification and your details will stay hidden.":
+    [
+      "सही विभाग तक शिकायत पहुँचाने के लिए ऊपर सेवा चुनें। बिना सेवा चुने भेजने पर समीक्षक को स्पष्टीकरण माँगना होगा और आपके विवरण छिपे रहेंगे।",
+      "योग्य विभागाकडे तक्रार पाठवण्यासाठी वर सेवा निवडा. सेवा न निवडता तक्रार पाठवल्यास तपास अधिकाऱ्याला स्पष्टीकरण मागावे लागेल आणि तुमचे तपशील लपवले जातील.",
+    ],
+  "Confirm service": ["सेवा की पुष्टि करें", "सेवेची पुष्टी करा"],
+  "The service was unclear when you submitted this report. Confirm only if the service is correct and the report is safe to share with staff, including its location and attachments.":
+    [
+      "शिकायत दर्ज करते समय सेवा स्पष्ट नहीं थी। सेवा सही हो और स्थान व संलग्न फ़ाइलों सहित शिकायत कर्मचारियों से साझा करना सुरक्षित हो तभी पुष्टि करें।",
+      "तक्रार नोंदवताना सेवा स्पष्ट नव्हती. सेवा योग्य असेल आणि ठिकाण व जोडलेल्या फाइल्ससह तक्रार कर्मचाऱ्यांना दाखवणे सुरक्षित असेल तरच पुष्टी करा.",
+    ],
+  "Confirm and retry assignment": [
+    "पुष्टि करके फिर से आवंटन का प्रयास करें",
+    "पुष्टी करून वाटपासाठी पुन्हा पाठवा",
+  ],
   "Check your report before registration": [
     "दर्ज करने से पहले जाँचें",
     "नोंदणीपूर्वी तपासा",

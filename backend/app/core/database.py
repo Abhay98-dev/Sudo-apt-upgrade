@@ -9,7 +9,8 @@ def connect(url):
         url.replace("postgresql://", "postgresql+psycopg://", 1),
         pool_size=4,
         max_overflow=2,
-        pool_timeout=4,
+        # Allow queued dashboard reads to drain without opening more connections.
+        pool_timeout=10,
         pool_pre_ping=True,
         hide_parameters=True,
         connect_args={

@@ -147,10 +147,72 @@ def submit(s, user, body, key, draft=None):
     return project(g, user)
 
 
+def service_correction(s, g):
+    """Recheck only an initial, undecided review hidden solely for a missing service."""
+    from app.ai.intake import Turn, intake
+    from app.catalog import rules
+    from app.modules.schemas import Submit
+
+    old = g["intake"]
+    if not (
+        settings.ai_enabled
+        and g["status"] == "UNDER_REVIEW"
+        and g["version"] == 3
+        and g["input_version"] == 1
+        and g["identity_hidden"]
+        and g["restricted"]
+        and old
+        and old["missing"] == ["category"]
+        and not old["category"]
+        and not old["sensitive"]
+        and not old["identity_hidden"]
+        and not old["conflict"]
+    ):
+        return None
+    row = s.one(
+        """select d.body from drafts d join human_reviews r using(org,gid)
+        where d.org=:o and d.id=:id and d.gid=:g and d.owner_id=:u and d.analysis=cast(:old as jsonb)
+        and r.case_version=:v and r.decision is null and r.proposal='null'::jsonb""",
+        o=g["org"],
+        id=g["trace_id"],
+        g=g["id"],
+        u=g["citizen"],
+        v=g["version"],
+        old=json.dumps(old),
+    )
+    if not row:
+        return None
+    report = Submit.model_validate(row["body"])
+    if report.sensitive or report.text != g["original_text"] or sensitive(report.text):
+        return None
+    master = rules(s, g["org"])
+    if not any(old["taluka"] in item["talukas"] for item in master.values()):
+        return None
+    # Local matching only. No provider receives data during a preview.
+    updated = intake(Turn(report=report, taluka=old["taluka"], affected=old["affected"]), master)
+    if (
+        updated.method == "local"
+        and updated.category
+        and not updated.missing
+        and not updated.conflict
+        and not updated.sensitive
+        and not updated.identity_hidden
+        and updated.confidence >= settings.match_threshold
+    ):
+        return updated, master[updated.category]["subcategory"]
+    return None
+
+
 def detail(s, user, gid):
     g = get(s, user, gid)
     data = project(g, user)
-    protected = user.role != "citizen" and g["identity_hidden"]
+    if user.role == "citizen" and (suggestion := service_correction(s, g)):
+        analysis, title = suggestion
+        data["service_correction"] = {"code": analysis.category, "title": title}
+    data["history"] = history_page(s, user, g, 0)
+    if user.role != "citizen" and g["identity_hidden"]:
+        data.update(location=None, attachments=[], audit=[])
+        return data
     data["location"] = s.one(
         """select st_y(point::geometry) latitude,st_x(point::geometry) longitude,address,accuracy from grievance_locations where org=:o and gid=:g""",
         o=user.org,
@@ -159,7 +221,6 @@ def detail(s, user, gid):
     data["attachments"] = s.rows(
         "select id,mime from attachments where org=:o and gid=:g and verified", o=user.org, g=gid
     )
-    data["history"] = timeline(s, user, gid, 0)
     if user.role in ("admin", "reviewer"):
         data["audit"] = s.rows(
             "select event,actor_type,created,details from audit_logs where org=:o and target=:g order by id desc limit 30",
@@ -179,17 +240,18 @@ def detail(s, user, gid):
             o=user.org,
             g=gid,
         )
-    if protected:
-        data.update(location=None, attachments=[], audit=[])
     return data
 
 
 def timeline(s, user, gid, offset):
-    g = get(s, user, gid)
+    return history_page(s, user, get(s, user, gid), offset)
+
+
+def history_page(s, user, g, offset):
     rows = s.rows(
         "select status,note,created from status_history where org=:o and gid=:g order by id desc limit 50 offset :n",
         o=user.org,
-        g=gid,
+        g=g["id"],
         n=offset,
     )
     return (
@@ -224,6 +286,22 @@ def change(s, user, gid, body):
     check_member(s, user)
     from app.modules.routing import assign, progress, unlink
 
+    if body.action == "confirm_service":
+        user.require("citizen")
+        read_master(s, user.org)
+        # Match the review decision lock order. A queued human decision wins.
+        check(
+            s.one(
+                """select r.id from human_reviews r join grievances g on g.org=r.org and g.id=r.gid
+            where r.org=:o and r.gid=:g and g.citizen=:u and r.decision is null
+            and r.case_version=:v for update of r""",
+                o=user.org,
+                g=gid,
+                u=user.uid,
+                v=body.version,
+            ),
+            "Service confirmation unavailable",
+        )
     # Lock shared work in category order before any member rows, just like linking.
     if body.action in ("start", "resolve", "unlink"):
         initial = get(s, user, gid)
@@ -259,7 +337,36 @@ def change(s, user, gid, body):
         progress(s, g, user, body)
     else:
         user.require("citizen")
-        if a == "reply":
+        if a == "confirm_service":
+            suggestion = service_correction(s, g)
+            check(suggestion and suggestion[0].category == body.service_code, "Refresh this case")
+            updated, _ = suggestion
+            s.run(
+                """update human_reviews set decision='superseded',version=version+1
+                where org=:o and gid=:g and case_version=:v and decision is null""",
+                o=o,
+                g=gid,
+                v=g["version"],
+            )
+            s.run(
+                """update grievances set intake=cast(:d as jsonb),identity_hidden=false,restricted=false
+                where org=:o and id=:g""",
+                d=updated.model_dump_json(),
+                o=o,
+                g=gid,
+            )
+            audit(
+                s,
+                o,
+                gid,
+                "service.confirmed",
+                u,
+                category=updated.category,
+                revision=updated.revision,
+            )
+            g = transition(s, g, "TRIAGE", "QUEUED", u)
+            emit(s, o, gid, "analyze", version=g["version"])
+        elif a == "reply":
             check(st == "AWAITING_CLARIFICATION" and n)
             s.run(
                 "update grievances set input_version=input_version+1,restricted=restricted or :r,identity_hidden=identity_hidden or :r where org=:o and id=:i",

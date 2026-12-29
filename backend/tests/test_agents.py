@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 import uvicorn
-from test_cases import base, pin
+from test_cases import act, base, pin
 from test_graph import enable, run, v
 
 from app.ai import providers
@@ -102,6 +102,123 @@ def test_confirmation(master):
         == 422
     )
     assert confirm(master(), d).json()["id"] == confirm(master(), d).json()["id"]
+
+
+@pytest.fixture
+def sanitation(master):
+    o = settings.org_id
+    with db.begin() as s:
+        roster(s, o, Roster(uid=demo_id("GARBAGE"), department="Sanitation Department", capacity=5))
+        s.run(
+            """insert into historical_case_embeddings select org,id,:m,cast(:v as vector)
+            from historical_cases where org=:o and category='C007'""",
+            o=o,
+            m=providers.space(),
+            v=str(v),
+        )
+    return master
+
+
+MARATHI = "खूप कचरा टाकला आहे"
+
+
+def test_marathi_waste(sanitation, monkeypatch):
+    c = sanitation()
+    for text in (MARATHI, "रस्त्यावर कचरा साचला आहे.", "कचरा  टाकलेला आहे"):
+        d = draft(c, None, text)["analysis"]
+        assert d["category"] == "C007" and d["confidence"] >= settings.match_threshold
+    assert draft(c, None, "कचरा उचलला जात नाही")["analysis"]["category"] == "C006"
+    assert not draft(c, None, "कचरा टाकला नाही")["analysis"]["category"]
+    assert not draft(c, None, "खूप कचरा")["analysis"]["category"]
+    queries = []
+    monkeypatch.setattr(providers, "embed", lambda q, *_: queries.append(q) or v)
+    gid = confirm(c, draft(c, None, MARATHI)).json()["id"]
+    run("analyze")
+    assert queries == ["Garbage has been dumped. " + MARATHI]
+    assert sanitation("reviewer").get("/api/v1/reviews").json() == []
+    officer = sanitation("GARBAGE").get(base + "/" + gid).json()
+    assert officer["status"] == "ASSIGNED" and officer["category"] == "C007"
+    assert officer["original_text"] == MARATHI and officer["location"]
+
+
+def test_marathi_without_history_is_readable(master, monkeypatch):
+    def unavailable(*args):
+        raise providers.Unavailable("embedding")
+
+    monkeypatch.setattr(providers, "embed", unavailable)
+    gid = confirm(master(), draft(master(), None, MARATHI)).json()["id"]
+    run("analyze")
+    r = master("reviewer").get(base + "/" + gid).json()
+    assert r["status"] == "UNDER_REVIEW" and not r["restricted"]
+    assert r["original_text"] == MARATHI and r["location"]
+    assert (
+        master("reviewer").get("/api/v1/reviews").json()[0]["reason"]
+        == "Semantic lookup unavailable"
+    )
+
+
+@pytest.mark.parametrize("scenario", ["protected", "decided", "routine"])
+def test_confirm_previously_unmatched_service(sanitation, monkeypatch, scenario):
+    import re
+
+    # Simulate the earlier matcher, then read the same case with the fix.
+    with monkeypatch.context() as old:
+        old.setattr("app.ai.intake.DUMPED_WASTE", re.compile("(?!)"))
+        d = (
+            sanitation()
+            .post(
+                "/api/v1/drafts",
+                json={
+                    "report": {
+                        "text": MARATHI,
+                        "incident_location": pin,
+                        "sensitive": scenario == "protected",
+                    },
+                    "taluka": "Nanded",
+                },
+            )
+            .json()
+        )
+        assert not d["analysis"]["category"]
+        gid = confirm(sanitation(), d).json()["id"]
+        run("analyze")
+    path = base + "/" + gid
+    g = sanitation().get(path).json()
+    assert g["restricted"] and g["status"] == "UNDER_REVIEW"
+    assert MARATHI not in sanitation("reviewer").get(path).text
+    assert sanitation("general").get(path).status_code == 404
+
+    def retry(role="citizen", code="C007"):
+        return act(sanitation(role), g, "confirm_service", service_code=code)
+
+    assert retry("other").status_code == 409
+    assert retry("reviewer").status_code == 403
+    assert retry(code="C006").status_code == 409
+    if scenario == "protected":
+        assert not g.get("service_correction")
+        assert retry().status_code == 409
+        assert sanitation().get(path).json()["restricted"]
+        return
+    assert g["service_correction"]["code"] == "C007"
+    if scenario == "decided":
+        reviewer = sanitation("reviewer")
+        review = reviewer.get("/api/v1/reviews").json()[0]
+        assert reviewer.post(
+            "/api/v1/reviews/" + review["id"] + "/decision",
+            json={"version": review["version"], "decision": "clarify", "comment": "Which service?"},
+        ).is_success
+        assert retry().status_code == 409
+        assert not sanitation().get(path).json().get("service_correction")
+        run("resume")
+        assert sanitation().get(path).json()["status"] == "AWAITING_CLARIFICATION"
+        return
+    assert retry().is_success
+    assert retry().status_code == 409
+    run("analyze")
+    assert sanitation("reviewer").get("/api/v1/reviews").json() == []
+    result = sanitation("GARBAGE").get(path).json()
+    assert result["status"] == "ASSIGNED" and result["tracking_id"] == g["tracking_id"]
+    assert result["original_text"] == MARATHI and result["location"]
 
 
 def test_sensitive(master, monkeypatch):

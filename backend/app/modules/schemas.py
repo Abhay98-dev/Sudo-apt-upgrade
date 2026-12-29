@@ -48,12 +48,14 @@ class Action(Input):
         "reply",
         "unlink",
         "retry",
+        "confirm_service",
         "feedback",
     ]
     note: str = Field(default="", max_length=1000)
     route: Route | None = None
     score: int | None = Field(None, ge=1, le=5)
     evidence: UUID | None = None
+    service_code: str | None = Field(None, max_length=60)
 
 
 class Policy(Input):
@@ -107,6 +109,7 @@ class Receipt(Summary):
 
 
 class Detail(Receipt):
+    service_correction: dict | None = None
     work: dict | None = None
     location: dict | None
     attachments: list[dict]

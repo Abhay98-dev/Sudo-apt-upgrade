@@ -15,6 +15,7 @@
               "reply",
               "unlink",
               "retry",
+              "confirm_service",
               "feedback"
             ],
             "title": "Action",
@@ -60,6 +61,18 @@
               }
             ],
             "title": "Score"
+          },
+          "service_code": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Code"
           },
           "version": {
             "exclusiveMinimum": 0.0,
@@ -362,6 +375,18 @@
           "restricted": {
             "title": "Restricted",
             "type": "boolean"
+          },
+          "service_correction": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Correction"
           },
           "status": {
             "title": "Status",

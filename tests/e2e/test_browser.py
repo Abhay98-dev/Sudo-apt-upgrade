@@ -1,6 +1,7 @@
 """Run from backend with PYTHONPATH=.:tests and CIVIC_TEST=1."""
 
 import os
+import re
 import subprocess
 import threading
 import time
@@ -205,6 +206,36 @@ def test_browser(monkeypatch):
             person.get_by_text("Sign out").wait_for(timeout=8000)
             person.wait_for_timeout(750)
             capture(person, 8)
+            # Reproduce a report confirmed before Marathi dumping was recognized.
+            text = "खूप कचरा टाकला आहे"
+            with monkeypatch.context() as old:
+                old.setattr("app.ai.intake.DUMPED_WASTE", re.compile("(?!)"))
+                person.get_by_text("New report").first.click()
+                person.get_by_role("textbox").first.fill(text)
+                person.get_by_label("Taluka", exact=True).select_option("Nanded")
+                person.get_by_text("Review draft").click()
+                expect(person.get_by_text("Choose a service above", exact=False)).to_be_visible()
+                person.get_by_text("Confirm and register").click()
+                expect(person.get_by_text("Report registered")).to_be_visible()
+                run("analyze")
+            case_url = person.url
+            detail_url = "**/api/v1/grievances/" + case_url.rsplit("/", 1)[1]
+            person.route(
+                detail_url,
+                lambda r: r.fulfill(status=503, json={"error": {"message": "Database busy"}}),
+                times=1,
+            )
+            person.reload()
+            expect(person.get_by_text("Open dumping / litter", exact=False)).to_be_visible(
+                timeout=10000
+            )
+            with person.expect_response(lambda r: r.url.endswith("/actions")) as correction:
+                person.get_by_text("Confirm and retry assignment").click()
+            assert correction.value.ok
+            run("analyze")
+            review.goto(case_url)
+            expect(review.get_by_text(text, exact=True).first).to_be_visible()
+            expect(review.get_by_label("Category", exact=True)).to_have_value("C007")
             admin = login("admin")
             admin.get_by_role("link", name="Administration").click()
             expect(admin.get_by_text("Department capacity", exact=True)).to_be_visible()

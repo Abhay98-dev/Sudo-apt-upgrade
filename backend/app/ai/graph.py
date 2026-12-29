@@ -72,8 +72,9 @@ def workflow(event, usage):
                     "reason": "Stale request",
                     "evidence": {"thread": state["thread"]},
                 }
+            # A service confirmation also enters TRIAGE, without a free-text reply.
             answers = s.rows(
-                "select note from status_history where org=:o and gid=:i and actor=:u and status='TRIAGE' order by id desc limit 4",
+                "select note from status_history where org=:o and gid=:i and actor=:u and status='TRIAGE' and note<>'' order by id desc limit 4",
                 o=org,
                 i=gid,
                 u=g["citizen"],
@@ -104,6 +105,16 @@ def workflow(event, usage):
                 category=d["category"], language=d["language"], confidence=d["confidence"]
             )
         if g["restricted"] or g["identity_hidden"] or sensitive(text):
+            if (
+                d
+                and not d["category"]
+                and not (d["sensitive"] or d["identity_hidden"] or sensitive(text))
+            ):
+                return {
+                    "restricted": True,
+                    "reason": "Service unconfirmed. Ask the citizen to clarify the service.",
+                    "evidence": evidence,
+                }
             return {"restricted": True, "reason": "Restricted intake", "evidence": evidence}
         if master:
             if (
@@ -119,9 +130,23 @@ def workflow(event, usage):
             m = master[d["category"]]
             if m["identity_hiding"] or m["sensitive"]:
                 return {"restricted": True, "reason": "Protected policy", "evidence": evidence}
-            from app.ai.intake import clean
+            from app.ai.intake import DUMPED_WASTE, clean
 
             summary = clean(text)[:600] or "Unknown"
+            # The curated descriptions are English. Keep the original Marathi
+            # in evidence and add a translation only to the retrieval query.
+            summary_for_search = summary
+            if (
+                d["method"] == "local"
+                and d["category"] == "C007"
+                and (match := DUMPED_WASTE.search(summary))
+            ):
+                translation = (
+                    "Litter is accumulating."
+                    if match["accumulated"]
+                    else "Garbage has been dumped."
+                )
+                summary_for_search = f"{translation} {summary}"
             result = providers.Analysis(
                 language=d["language"],
                 summary=summary,
@@ -136,6 +161,7 @@ def workflow(event, usage):
         else:
             with span(correlation, "classification") as measurement:
                 result = providers.analyze(mask(text), categories, usage)
+                summary_for_search = result.summary
                 if usage:
                     measurement.update(
                         provider=usage[-1].get("provider"), tokens=usage[-1].get("tokens")
@@ -161,7 +187,7 @@ def workflow(event, usage):
                 vector = (
                     json.loads(cached["vec"])
                     if cached
-                    else providers.embed(mask(result.summary), usage)
+                    else providers.embed(mask(summary_for_search), usage)
                 )
                 if cached:
                     measurement["result"] = "reused"

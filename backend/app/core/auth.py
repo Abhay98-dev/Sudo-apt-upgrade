@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app.core.database import Store, session, settings
 from app.core.models import Membership
 
-DB = Annotated[Store, Depends(session)]
+DB = Annotated[Store, Depends(session, scope="function")]
 
 
 class Actor(BaseModel):

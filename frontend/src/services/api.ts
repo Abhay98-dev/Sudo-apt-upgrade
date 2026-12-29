@@ -32,6 +32,7 @@ export type Case = {
   due: string | null;
 };
 export type Detail = Case & {
+  service_correction?: { code: string; title: string };
   work?: { rationale?: string; refs?: string[]; delivery?: string };
   extracted?: {
     method?: string;
@@ -150,6 +151,8 @@ export type Review = {
     references?: { content: string; version: number }[];
   };
 };
+class Unavailable extends Error {}
+
 export async function api<T>(
   path: string,
   body?: unknown,
@@ -177,15 +180,31 @@ export async function api<T>(
     await auth.signOut({ scope: "local" });
   }
   const json = await res.json();
+  if (res.status === 503)
+    throw new Unavailable(json.error?.message || "Service unavailable");
   if (!res.ok) throw Error(json.error?.message || "Request failed");
   return json;
 }
 export function useData<T>(path: string, enabled = true) {
+  // Keep the active case fresh without polling all support data in lockstep.
+  const interval =
+    path === "catalog" || path === "me"
+      ? 60000
+      : path === "departments" || path.includes("/candidates?")
+        ? 31000
+        : path.startsWith("notifications")
+          ? 17000
+          : 10000;
   return useQuery({
-    queryKey: [path],
+    queryKey: [path === "notifications?offset=0" ? "notifications" : path],
     queryFn: () => api<T>(path),
     enabled,
-    refetchInterval: path === "catalog" ? 60000 : 10000,
+    staleTime: 3000,
+    refetchOnMount: path === "notifications?offset=0" ? "always" : true,
+    refetchInterval: interval,
+    // Only idempotent reads use this hook. Never replay a write on 503.
+    retry: (count, error) => count === 0 && error instanceof Unavailable,
+    retryDelay: () => 2000 + Math.random() * 1000,
   });
 }
 export async function upload(file: Blob, consent = false) {

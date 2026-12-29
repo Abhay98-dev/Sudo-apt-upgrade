@@ -19,6 +19,14 @@ from app.modules.schemas import Input, Submit
 
 router = APIRouter(prefix="/api/v1")
 
+# Match a reported condition, not just the word for waste. Missed pickups
+# and dumped waste have different policies and deadlines.
+DUMPED_WASTE = re.compile(
+    r"कचरा\s+(?:टाकला|टाकलेला|टाकण्यात आला|टाकतात|फेकला|फेकलेला|फेंका गया|डाला गया|"
+    r"(?P<accumulated>साचला|साचलेला|पडला|पडलेला|जमा झाला))"
+    r"(?=$|[\s,।.!?])(?!\s+(?:नाही|नहीं))"
+)
+
 
 class Turn(Input):
     allow_ai: bool = False
@@ -90,14 +98,15 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
     report = turn.report
     text = report.text.lower()
     # Normalize common service descriptions locally, while keeping the user's words.
-    lookup = text
+    lookup = " ".join(text.split())
     for pattern, phrase in [
         (r"खड्डा|गड्ढा|pothole\b", "potholes damaged roads"),
         (r"पाणी पुरवठा अनियमित|पानी नहीं आ रहा|पाणी येत नाही", "irregular water supply"),
-        (r"कचरा (नहीं उठाया|उचलला नाही)", "missed waste collection"),
+        (r"कचरा (नहीं उठाया|उचलला (जात )?नाही|नेला नाही)", "missed waste collection"),
+        (DUMPED_WASTE, "open dumping / litter"),
         (r"स्ट्रीट लाइट बंद|पथदिवा बंद", "streetlight not working"),
     ]:
-        lookup = re.sub(pattern, phrase, lookup)
+        lookup = re.sub(pattern, f" {phrase} ", lookup)
     check(not turn.category or turn.category in master, "Unknown category", 422)
     areas = {a for m in master.values() for a in m["talukas"]}
     check(not turn.taluka or turn.taluka in areas, "Unknown taluka", 422)

@@ -1,9 +1,11 @@
 # CivicAI
 
+**New to the team?** Read the [CivicAI team guide](TEAM_GUIDE.md) for the project idea, role walkthrough, local setup, demo script and submission checklist.
+
 For the official six-agent workflow start with the [independent audit](docs/POST_IMPLEMENTATION_AUDIT.md), [setup and replay](docs/DEMO_GUIDE.md) and [compliance matrix](docs/PS_COMPLIANCE_MATRIX.md). Keep existing environment files. The official catalog requires an explicit import.
 A multilingual municipal grievance portal for synthetic development. Citizens submit reports and track their own timeline. Reviewers triage ambiguous or restricted reports. Officers document work and resolutions. Administrators manage routing rules, capacity and deadlines.
 
-**Local development build.** Use synthetic records only. No external deployment or team repository has been created.
+**Local development build.** Use synthetic records only. Hosted deployment remains unverified.
 
 ## Start
 

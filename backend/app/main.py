@@ -13,11 +13,12 @@ from fastapi.responses import JSONResponse
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException as StarletteError
 
 from app.ai.intake import router as intake
 from app.core.config import settings
-from app.core.database import db
+from app.core.database import db, engine
 from app.modules.api import router
 from app.modules.dispatch import router as dispatch
 from app.modules.media import router as media
@@ -67,6 +68,19 @@ def error(request, status, message):
 @app.exception_handler(StarletteError)
 async def http_error(request, exc):
     return error(request, exc.status_code, exc.detail)
+
+
+@app.exception_handler(PoolTimeout)
+async def database_busy(request, exc):
+    log.warning(
+        "database_pool_timeout",
+        route=getattr(request.scope.get("route"), "path", "unknown"),
+        checked_out=engine.pool.checkedout(),
+        request_id=request.state.id,
+    )
+    response = error(request, 503, "Database busy. Please try again shortly.")
+    response.headers["Retry-After"] = "2"
+    return response
 
 
 @app.exception_handler(RequestValidationError)

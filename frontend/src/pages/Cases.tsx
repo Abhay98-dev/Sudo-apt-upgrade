@@ -322,7 +322,9 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   const { t } = useTranslation();
   const staff = me.role === "admin" || me.role === "reviewer",
     st = g.status;
-  const registry = useData<Registry>("departments", staff);
+  const assigning =
+    staff && (["SUBMITTED", "TRIAGE", "REOPENED"].includes(st) || !!review);
+  const registry = useData<Registry>("departments", assigning);
   const [category, select] = useState(
       review?.proposal?.category || g.extracted?.category || "",
     ),
@@ -343,8 +345,6 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     [busy, wait] = useState(false),
     [proof, attach] = useState<File>();
   const policy = registry.data?.policies.find((p) => p.category === category);
-  const assigning =
-    staff && (["SUBMITTED", "TRIAGE", "REOPENED"].includes(st) || !!review);
   const matches = useData<Match[]>(
     "grievances/" +
       g.id +
@@ -394,6 +394,10 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
           action,
           note,
           version: g.version,
+          service_code:
+            action === "confirm_service"
+              ? g.service_correction?.code
+              : undefined,
           route: action === "assign" ? route : null,
           score: action === "feedback" ? score : null,
           evidence: action === "resolve" && proof ? await upload(proof) : null,
@@ -410,6 +414,28 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   }
   const chooseDuplicate =
     !!review?.evidence.candidates?.length && !review.proposal?.incident;
+  if (me.role === "citizen" && g.service_correction)
+    return (
+      <section className="panel stack">
+        <h3>
+          {t("Confirm service")} · {g.service_correction.title}
+        </h3>
+        <p>
+          {t(
+            "The service was unclear when you submitted this report. Confirm only if the service is correct and the report is safe to share with staff, including its location and attachments.",
+          )}
+        </p>
+        <p>
+          {t(
+            "Routine reports may use masked text for external similarity search after confirmation.",
+          )}
+        </p>
+        <Button disabled={busy} onClick={() => act("confirm_service")}>
+          {t("Confirm and retry assignment")}
+        </Button>
+        {msg && <p role="status">{msg}</p>}
+      </section>
+    );
   const actions = review
     ? ["approve", "modify", "reject", "clarify"]
     : assigning

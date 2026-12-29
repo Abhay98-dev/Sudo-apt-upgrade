@@ -662,10 +662,17 @@ export default function Intake() {
             {current.analysis.urgency && <p>{t("Urgent")}</p>}
             <p>
               {catalog.data?.find((c) => c.code === current.analysis.category)
-                ?.name || "Service needs review"}{" "}
+                ?.name || t("Service needs review")}{" "}
               · {current.analysis.taluka || "Unknown taluka"} ·{" "}
               {current.analysis.language} · {current.analysis.severity}
             </p>
+            {!current.analysis.category && !sensitive && (
+              <p className="hint warn">
+                {t(
+                  "Choose a service above to help route your report. If you submit without one, a reviewer will need to ask for clarification and your details will stay hidden.",
+                )}
+              </p>
+            )}
             <p>
               {sensitive
                 ? t("Protected report")
