@@ -3,6 +3,7 @@ import json
 from app.core.config import settings
 from app.modules.cases import transition
 from app.modules.common import audit, check, lock, read_master
+from app.modules.confidence import blend, enough, neighbours
 from app.modules.priority import LEVELS, floor
 from app.modules.registry import effective
 from app.modules.sla import estimate
@@ -160,21 +161,11 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
                 and g["intake"]["taluka"] in m["talukas"],
                 "Check jurisdiction",
             )
+            near = neighbours(s, o, m["revision"], route.category, vector, model)
+            check(near["best"] > settings.match_threshold, "Historical support changed")
             check(
-                vector
-                and model
-                and s.one(
-                    """select 1 from precedents p join historical_case_embeddings e on e.org=p.org and e.id=p.case_id
-                where p.org=:o and p.revision=:revision and p.category=:c and e.model=:m
-                and 1-(e.embedding <=> cast(:vector as vector))>:threshold limit 1""",
-                    o=o,
-                    revision=m["revision"],
-                    c=route.category,
-                    m=model,
-                    vector=str(vector),
-                    threshold=settings.match_threshold,
-                ),
-                "Historical support changed",
+                enough(blend(g["intake"]["confidence"], near["agree"])),
+                "Combined confidence is too low",
             )
     lock(s, f"{o}:{route.category}")
     p = effective(s, o, route.category, g, True)

@@ -121,3 +121,60 @@ def test_mask_malformed_response(monkeypatch):
     with pytest.raises(providers.Unavailable):
         providers.analyze("routine synthetic intake", ["ROADS"], usage)
     assert len(usage) == 4 and {x["provider"] for x in usage} == {"gemini", "fallback"}
+
+
+@pytest.mark.parametrize("failure", [429, 503, "timeout"])
+def test_backup_model_answers_when_the_main_one_is_overloaded(monkeypatch, failure):
+    providers.cooldown.clear()
+    monkeypatch.setattr(settings, "gemini_api_key", "synthetic")
+    monkeypatch.setattr(settings, "gemini_model", "main-model")
+    monkeypatch.setattr(settings, "gemini_backup_model", "backup-model")
+    monkeypatch.setattr(settings, "fallback_enabled", False)
+    monkeypatch.setattr(providers.budget, "pause", lambda key: None)
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append("main" if "main-model" in url else "backup")
+        request = httpx.Request("POST", url)
+        if calls[-1] == "main":
+            if failure == "timeout":
+                raise httpx.ReadTimeout("timeout")
+            return httpx.Response(failure, request=request, json={})
+        answer = '{"language":"en","summary":"Pothole","category":"ROADS","severity":"LOW","missing_fields":[],"sensitivity_flags":[],"uncertain":false,"confidence":0.9}'
+        return httpx.Response(
+            200,
+            request=request,
+            json={"candidates": [{"content": {"parts": [{"text": answer}]}}]},
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    usage = []
+    for _ in range(2):
+        assert providers.analyze("pothole", ["ROADS"], usage).confidence == 0.9
+    # The second report does not wait for the overloaded model again.
+    assert calls == ["main", "backup", "backup"]
+    assert [u["model"] for u in usage] == ["main-model", "backup-model", "backup-model"]
+    providers.cooldown.clear()
+
+
+@pytest.mark.parametrize("failure,attempts", [("timeout", 2), (503, 3)])
+def test_both_models_down_retries_only_quick_failures(monkeypatch, failure, attempts):
+    providers.cooldown.clear()
+    monkeypatch.setattr(settings, "gemini_api_key", "synthetic")
+    monkeypatch.setattr(settings, "gemini_model", "main-model")
+    monkeypatch.setattr(settings, "gemini_backup_model", "backup-model")
+    monkeypatch.setattr(settings, "fallback_enabled", False)
+    monkeypatch.setattr(settings, "fallback_ai_base_url", "")
+    monkeypatch.setattr(providers.time, "sleep", lambda seconds: None)
+
+    def post(url, **kwargs):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(failure, request=httpx.Request("POST", url), json={})
+
+    monkeypatch.setattr(httpx, "post", post)
+    usage = []
+    with pytest.raises(providers.Unavailable):
+        providers.analyze("pothole", ["ROADS"], usage)
+    assert [u["model"] for u in usage] == ["main-model"] + ["backup-model"] * (attempts - 1)
+    providers.cooldown.clear()

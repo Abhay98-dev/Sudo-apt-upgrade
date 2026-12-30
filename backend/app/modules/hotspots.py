@@ -15,6 +15,8 @@ from math import asin, cos, floor, radians, sin, sqrt
 from typing import Any
 
 EARTH_RADIUS_M = 6_371_000.0
+# A little under the true length, so a grid cell is never smaller than the radius.
+METRES_PER_DEGREE = 111_000.0
 DEFAULT_RADIUS_M = 200.0
 DEFAULT_WINDOW_DAYS = 365
 DEFAULT_MIN_GAP_DAYS = 7
@@ -63,12 +65,21 @@ def _as_utc(value: datetime | str | None) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _cell_key(lat: float, lon: float, radius_m: float) -> tuple[int, int]:
-    """Coarse grid bucket (~radius_m) so neighbour lookup avoids O(n^2) scans."""
-    lat_step = max(radius_m / 111_320.0, 1e-6)
-    cos_lat = max(cos(radians(lat)), 0.1)
-    lon_step = max(radius_m / (111_320.0 * cos_lat), 1e-6)
-    return floor(lat / lat_step), floor(lon / lon_step)
+def _cells(lat: float, lon: float, radius_m: float) -> list[tuple[int, int]]:
+    """Own grid cell first, then its neighbours, so a lookup avoids O(n^2) scans.
+
+    Columns get narrower in degrees away from the equator. Each band therefore has its
+    own column width, and a point is placed in every band by that band's width.
+    """
+    lat_step = max(radius_m / METRES_PER_DEGREE, 1e-6)
+    band = floor(lat / lat_step)
+    cells = []
+    for row in (band, band - 1, band + 1):
+        # The far edge of the neighbouring band is the narrowest place in reach.
+        narrowest = max(cos(radians(min((abs(row) + 2) * lat_step, 90.0))), 0.1)
+        column = floor(lon / (lat_step / narrowest))
+        cells += [(row, column), (row, column - 1), (row, column + 1)]
+    return cells
 
 
 def _cluster_incidents(
@@ -87,11 +98,10 @@ def _cluster_incidents(
 
     for item in ordered:
         lat, lon = float(item["latitude"]), float(item["longitude"])
-        key = _cell_key(lat, lon, radius_m)
+        cells = _cells(lat, lon, radius_m)
         candidate_clusters: set[int] = set()
-        for di in (-1, 0, 1):
-            for dj in (-1, 0, 1):
-                candidate_clusters.update(buckets.get((key[0] + di, key[1] + dj), ()))
+        for cell in cells:
+            candidate_clusters.update(buckets.get(cell, ()))
 
         placed_idx: int | None = None
         for cidx in sorted(candidate_clusters):
@@ -107,7 +117,7 @@ def _cluster_incidents(
         if placed_idx is None:
             placed_idx = len(clusters)
             clusters.append([item])
-        buckets[key].append(placed_idx)
+        buckets[cells[0]].append(placed_idx)
 
     return clusters
 

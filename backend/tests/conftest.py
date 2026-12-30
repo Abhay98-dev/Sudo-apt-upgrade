@@ -1,8 +1,10 @@
 import os
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app import main
 from app.core.auth import identity
 from app.core.database import db, settings
 from app.main import app
@@ -17,6 +19,10 @@ def portal(monkeypatch):
     ):
         pytest.skip("Requires isolated civic_test database")
     monkeypatch.setattr(settings, "ai_enabled", False)
+    # Every test client has the same address. Give each test its own request counter, so that
+    # a fast run of the whole suite does not use up one shared limit. The limit still applies.
+    count, run = main.limit, uuid4().hex
+    monkeypatch.setattr(main, "limit", lambda key, maximum: count(f"{run}:{key}", maximum))
     with db.begin() as s:
         s.run("truncate civic.organizations cascade")
         seed(s, settings.org_id, True)

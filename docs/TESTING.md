@@ -102,3 +102,16 @@ The isolated database upgraded through 006. The backend suite with LIVE_BROKER=1
 To repeat the focused tests use the isolated test configuration above with LEARN_FROM_CLOSURES=true, migration 006 and the local database and Redis running. From backend run `pytest -q tests/test_learning.py`. Never run the fixture suite on an application database.
 
 The four-role Chrome scenario passed in 18.32 seconds after adding an explicit accessible rating label. It checks the initially disabled feedback action, deliberate rating selection and admin learning counts. ESLint, TypeScript and Vite passed. The final Vite build took 9.03 seconds with the existing dependency annotation warning.
+
+## Local Docker copy checks
+
+`tests/local/check_samples.py` runs the complaints in `datasets/local_checks.json` through the real API and workers and checks the routing, the combined confidence and the safety rules. It needs a local Docker PostgreSQL copy of the project database and local Redis. It works in a separate database named `civic_samples`, which it creates from the copy and deletes at the end, so the copy does not change. It refuses any address other than 127.0.0.1.
+
+From `backend`, with the virtual environment active:
+
+```bash
+export LOCAL_COPY_URL=postgresql://USER:PASSWORD@127.0.0.1:PORT/DATABASE
+python ../tests/local/check_samples.py
+```
+
+The Gemini key and model names are read from `.env`. Set `CIVIC_ENV_FILE` to use another file. Only the synthetic sample text is sent to Gemini, and each run uses some of the key's quota. A copy that holds real complaints must stay private and must not be committed.

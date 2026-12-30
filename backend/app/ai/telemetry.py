@@ -55,6 +55,7 @@ REASONS = {
     "Public impact needs review": "public_impact",
     "Policy or severity requires review": "policy_review",
     "Insufficient historical support": "no_precedent",
+    "Combined confidence is too low": "low_confidence",
     "Possible duplicate": "possible_duplicate",
     "No available officer": "no_officer",
     "No eligible officer": "no_officer",
@@ -95,8 +96,8 @@ CODES = {
     "provider": same("gemini", "fallback", "embedding", "speech"),
     "risk": {"high": "high", "lower": "lower", "insufficient data": "insufficient_data"},
 }
-COUNTS = {"missing", "count", "tokens", "policy", "attempt", "ms"}
-SCORES = {"confidence", "similarity"}
+COUNTS = {"missing", "count", "agreement", "tokens", "policy", "attempt", "ms"}
+SCORES = {"confidence", "similarity", "combined"}
 UID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 CASE = re.compile(rf"GRV-[0-9]{{1,9}}|(?:LOCAL-)?{UID}")
 RULE = re.compile(r"C[0-9]{3}")
@@ -121,6 +122,7 @@ def safe(key, value):
     if key == "model":
         known = {
             settings.gemini_model,
+            settings.gemini_backup_model,
             settings.embedding_model,
             settings.fallback_ai_model,
             settings.speech_model,

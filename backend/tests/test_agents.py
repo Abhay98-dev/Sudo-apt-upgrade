@@ -42,11 +42,24 @@ def test_dataset(tmp_path):
         read(dest)
 
 
+def unit(i):
+    return [float(i == n) for n in range(768)]
+
+
+def topic(text, *_):
+    """Give each kind of service its own direction, as a real embedding does."""
+    for words, i in [("certificate", 3), ("Garbage", 4)]:
+        if words in text:
+            return unit(i)
+    return v
+
+
 @pytest.fixture
 def master(portal, monkeypatch):
     o = settings.org_id
     snap = read()
     enable(monkeypatch)
+    monkeypatch.setattr(providers, "embed", topic)
     monkeypatch.setattr(settings, "auto_route", True)
     with db.begin() as s:
         assert install(s, o, snap)
@@ -69,7 +82,7 @@ def master(portal, monkeypatch):
                 o=o,
                 c=code,
                 m=providers.space(),
-                v=str(v),
+                v=str(topic(r["subcategory"])),
             )
     return portal
 
@@ -115,7 +128,7 @@ def sanitation(master):
             from historical_cases where org=:o and category='C007'""",
             o=o,
             m=providers.space(),
-            v=str(v),
+            v=str(topic("Garbage")),
         )
     return master
 
@@ -132,7 +145,7 @@ def test_marathi_waste(sanitation, monkeypatch):
     assert not draft(c, None, "कचरा टाकला नाही")["analysis"]["category"]
     assert not draft(c, None, "खूप कचरा")["analysis"]["category"]
     queries = []
-    monkeypatch.setattr(providers, "embed", lambda q, *_: queries.append(q) or v)
+    monkeypatch.setattr(providers, "embed", lambda q, *_: queries.append(q) or topic(q))
     gid = confirm(c, draft(c, None, MARATHI)).json()["id"]
     run("analyze")
     assert queries == ["Garbage has been dumped. " + MARATHI]
@@ -586,10 +599,6 @@ def test_semantic_intake_and_reuse(master, monkeypatch):
     assert len(calls) == 31
     assert c.get(base + "/" + gid).json()["status"] == "ASSIGNED"
     assert not master("reviewer").get("/api/v1/reviews").json()
-
-
-def unit(i):
-    return [float(i == n) for n in range(768)]
 
 
 @pytest.fixture

@@ -23,6 +23,7 @@ from app.ai.telemetry import span
 from app.catalog import rules
 from app.core.database import db, settings
 from app.modules.common import mask, sensitive
+from app.modules.confidence import blend, neighbours
 from app.modules.registry import effective, rule
 
 
@@ -67,6 +68,8 @@ def observation(name, state, result, final):
         "reason": reason,
         "outcome": e.get("decision") if name == "duplicates" else result.get("outcome"),
         "confidence": e.get("confidence"),
+        "agreement": (e.get("score") or {}).get("agree"),
+        "combined": (e.get("score") or {}).get("total"),
         "review": result.get("outcome") == "review" if name == "gate" else bool(reason),
         "policy": e.get("policy"),
         "refs": [r["id"] for r in history],
@@ -272,6 +275,11 @@ def workflow(event, usage):
             if not p or not p["active"] or p["restricted"] or (master and c.category not in master):
                 return {"restricted": True, "reason": "Unknown or restricted policy"}
             observed = CaseMemory().run(s, c, bool(master))
+            if master:
+                near = neighbours(
+                    s, org, master[c.category]["revision"], c.category, c.vector, c.model
+                )
+                observed.score = blend(state["evidence"].get("confidence"), near["agree"])
             for row in observed.withheld:
                 guard.note(s, org, gid, row["kinds"], "retrieved", row["id"])
             return {
