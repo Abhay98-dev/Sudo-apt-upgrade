@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     auto_route: bool = False
     gemini_api_key: str = ""
     gemini_model: str = ""
+    gemini_backup_model: str = ""
     embedding_model: str = ""
     fallback_enabled: bool = False
     fallback_ai_api_key: str = ""
@@ -57,6 +58,9 @@ class Settings(BaseSettings):
     auto_resolution: bool = False
     preventive_fraction: float = Field(0.8, gt=0, lt=1)
     match_threshold: float = Field(0.65, gt=0, le=1)
+    ai_weight: float = Field(0.6, ge=0, le=1)
+    history_weight: float = Field(0.4, ge=0, le=1)
+    decision_threshold: float = Field(0.8, ge=0.5, le=1)
     app_env: str = "production"
     app_time_offset_seconds: int = Field(0, ge=0, le=365 * 86400)
 
@@ -85,6 +89,12 @@ class Settings(BaseSettings):
             )
         if url.userinfo or url.query or url.fragment:
             raise ValueError("DISPATCH_URL must not contain credentials, a query or a fragment")
+        return self
+
+    @model_validator(mode="after")
+    def full_weights(self):
+        if abs(self.ai_weight + self.history_weight - 1) > 1e-6:
+            raise ValueError("AI_WEIGHT and HISTORY_WEIGHT must add up to 1")
         return self
 
     @model_validator(mode="after")

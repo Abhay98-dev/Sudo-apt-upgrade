@@ -10,6 +10,7 @@ from app.ai.guard import screen
 from app.ai.retrieval import search
 from app.core.config import settings
 from app.modules.common import audit, check, history
+from app.modules.confidence import enough
 from app.modules.priority import floor
 from app.modules.registry import officers
 from app.modules.reviews import execute
@@ -57,6 +58,7 @@ class Evidence(BaseModel):
     candidates: list[dict] = Field(default_factory=list)
     decision: str = "separate"
     withheld: list[dict] = Field(default_factory=list)
+    score: dict | None = None
 
     @field_validator("history", "candidates")
     @classmethod
@@ -176,6 +178,8 @@ class DecisionPolicy:
             for r in evidence.history
         ):
             reason = reason or "Insufficient historical support"
+        if rule and not enough(evidence.score):
+            reason = reason or "Combined confidence is too low"
         incident = None
         if evidence.candidates:
             asset = s.one("select asset from grievances where org=:o and id=:i", o=c.org, i=c.gid)[
@@ -303,6 +307,7 @@ class ActionExecution:
             historical_similarity=max(
                 [r["similarity"] for r in state["evidence"].get("history", [])], default=None
             ),
+            combined_confidence=state["evidence"].get("score"),
             policy=state["evidence"].get("policy"),
             review=event["payload"].get("review"),
         )

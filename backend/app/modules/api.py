@@ -88,10 +88,12 @@ def matches(s: DB, user: User, gid: UUID, category: str):
 def incidents(s: DB, user: User, offset: int = Query(0, ge=0)):
     user.require("admin", "reviewer", "officer")
     return s.rows(
-        """select distinct i.id,i.category,i.status,i.created from incidents i join grievances g on i.org=g.org and i.id=g.incident where i.org=:o and (not :own or officer=:u) order by i.created desc limit 25 offset :n""",
-        o=user.org,
-        u=user.uid,
-        own=user.role == "officer",
+        "select distinct i.id,i.category,i.status,i.created from incidents i"
+        " join grievances g on i.org=g.org and i.id=g.incident where i.org=:o and "
+        + cases.scope(user)
+        + " order by i.created desc,i.id limit 25 offset :n",
+        n=offset,
+        **cases.params(user),
     )
 
 

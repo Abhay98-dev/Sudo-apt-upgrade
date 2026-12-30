@@ -155,6 +155,7 @@ export type Review = {
     recommendation?: string;
     department?: string;
     confidence?: number;
+    score?: { ai: number; agree: number; of: number; total: number } | null;
     decision?: string;
     summary?: string;
     candidates?: Match[];
@@ -174,6 +175,8 @@ const LIMITS: Record<string, number> = {
   drafts: 85000,
   "admin/policy-updates": 120000,
 };
+// Photos and voice need longer on a slow connection.
+const UPLOAD_LIMIT = 90000;
 // The service answered and said no. Any other failure leaves the outcome unknown.
 export class Refused extends Error {}
 // No complete answer arrived, so the service may still be working on the request.
@@ -201,7 +204,9 @@ export async function api<T>(
         "Content-Type": file ? "application/octet-stream" : "application/json",
       },
       body: file ? body : body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(body ? (LIMITS[path] ?? 25000) : 25000),
+      signal: AbortSignal.timeout(
+        file ? UPLOAD_LIMIT : body ? (LIMITS[path] ?? 25000) : 25000,
+      ),
     },
   );
   if (res.status === 401) {

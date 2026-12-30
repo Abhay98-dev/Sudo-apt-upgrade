@@ -185,6 +185,8 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                     if candidate in master and not answer.uncertain:
                         suggested = candidate
                         method = "provider"
+                        # A report that instructs the system cannot raise its own score.
+                        similarity = 0 if guard.injection(report.text) else answer.confidence
                 except providers.Unavailable:
                     metadata["result"] = "manual"
         cat = turn.category or (k if strong else suggested)
@@ -246,8 +248,8 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                 language=state["language"],
                 category=cat,
                 taluka=area,
-                # A label or embedding match is measured. A provider or history guess is not,
-                # so it stays at 0 and a person checks it.
+                # A label or embedding match is measured, and the model rates its own answer.
+                # A citizen's pick or a history guess stays at 0, so a person checks it.
                 confidence=score if cat == k and strong else similarity,
                 sensitive=private,
                 identity_hidden=hidden,

@@ -282,6 +282,15 @@ export function Technical({ g, review }: { g: Detail; review?: Review }) {
                 {t("Policy version")} · {evidence.policy}
               </p>
             )}
+            {evidence.score && (
+              <p>
+                {t("Combined confidence")} ·{" "}
+                {Math.round(evidence.score.total * 100)}% · {t("AI confidence")}{" "}
+                {Math.round(evidence.score.ai * 100)}% ·{" "}
+                {t("Past cases that agree")} {evidence.score.agree}/
+                {evidence.score.of}
+              </p>
+            )}
             {!!history.length && (
               <section>
                 <h4>{t("Historical references")}</h4>
