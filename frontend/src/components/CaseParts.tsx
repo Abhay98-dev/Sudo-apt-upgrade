@@ -334,3 +334,106 @@ export function Technical({ g, review }: { g: Detail; review?: Review }) {
     </details>
   );
 }
+
+export type PhotoVerification = {
+  matched: string[];
+  suspicious: string[];
+  uncertain: string[];
+  needs_human_review: boolean;
+  ai_confirms_repair: boolean;
+  summary: string;
+  gps_distance_m?: number | null;
+};
+
+/** Ext 04: staff-only evidence breakdown. Missing EXIF / blur never proves wrongdoing. */
+export function PhotoVerificationCard({
+  report,
+}: {
+  report: PhotoVerification;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section className="panel stack">
+      <h3>{t("Photo evidence check")}</h3>
+      <p>{report.summary}</p>
+      {report.gps_distance_m != null && (
+        <small>
+          {t("Distance from incident pin")}: {Math.round(report.gps_distance_m)}{" "}
+          {t("m")}
+        </small>
+      )}
+      {!!report.matched.length && (
+        <div className="stack">
+          <h4>{t("Matched")}</h4>
+          {report.matched.map((item, i) => (
+            <p key={i}>✓ {item}</p>
+          ))}
+        </div>
+      )}
+      {!!report.suspicious.length && (
+        <div className="hint warn stack">
+          <h4>{t("Suspicious — human review required")}</h4>
+          {report.suspicious.map((item, i) => (
+            <p key={i}>! {item}</p>
+          ))}
+        </div>
+      )}
+      {!!report.uncertain.length && (
+        <div className="hint stack">
+          <h4>{t("Uncertain — request more evidence")}</h4>
+          {report.uncertain.map((item, i) => (
+            <p key={i}>? {item}</p>
+          ))}
+        </div>
+      )}
+      <small>
+        {t(
+          "Automated checks are supporting evidence only. Missing metadata or unclear images do not prove wrongdoing, and AI alone cannot confirm a repair.",
+        )}
+      </small>
+    </section>
+  );
+}
+
+export type LinkedTaskItem = {
+  id: string;
+  title: string;
+  department: string;
+  owner?: string | null;
+  deadline?: string | null;
+  status: "READY" | "BLOCKED" | "IN_PROGRESS" | "DONE" | "ESCALATED";
+  depends_on: string[];
+  escalation_reason?: string | null;
+};
+
+/** Ext 03: multi-department linked task DAG and loop-stop status card. */
+export function LinkedTasksCard({ tasks }: { tasks: LinkedTaskItem[] }) {
+  const { t } = useTranslation();
+  if (!tasks.length) return null;
+  return (
+    <section className="panel stack">
+      <h3>{t("Linked department tasks")}</h3>
+      {tasks.map((task) => (
+        <div className="hint stack" key={task.id}>
+          <div className="row">
+            <strong>{task.title}</strong>
+            <span>{plain(task.status)}</span>
+          </div>
+          <small>
+            {department(task.department)}
+            {task.owner ? " · " + short(task.owner) : ""}
+            {task.deadline ? " · " + date(task.deadline) : ""}
+          </small>
+          {!!task.depends_on.length && (
+            <small>
+              {t("Waits for")}: {task.depends_on.join(", ")}
+            </small>
+          )}
+          {task.escalation_reason && (
+            <p className="hint warn">{task.escalation_reason}</p>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}

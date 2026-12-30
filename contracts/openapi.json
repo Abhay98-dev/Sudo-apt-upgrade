@@ -1414,6 +1414,86 @@
         "summary": "Activate"
       }
     },
+    "/api/v1/analytics/hotspots": {
+      "get": {
+        "description": "Ext 06: separate duplicate reports of one incident from recurring hotspots.",
+        "operationId": "hotspots_api_v1_analytics_hotspots_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 365,
+              "maximum": 730,
+              "minimum": 30,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "radius_m",
+            "required": false,
+            "schema": {
+              "default": 200.0,
+              "maximum": 2000.0,
+              "minimum": 25.0,
+              "title": "Radius M",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_gap_days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Min Gap Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Hotspots"
+      }
+    },
     "/api/v1/analytics/overview": {
       "get": {
         "operationId": "analytics_api_v1_analytics_overview_get",

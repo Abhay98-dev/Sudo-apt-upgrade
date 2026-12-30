@@ -127,6 +127,45 @@ def analytics(s: DB, user: User, category: str = ""):
     }
 
 
+@router.get("/analytics/hotspots")
+def hotspots(
+    s: DB,
+    user: User,
+    category: str = "",
+    window_days: int = Query(365, ge=30, le=730),
+    radius_m: float = Query(200.0, ge=25.0, le=2000.0),
+    min_gap_days: int = Query(7, ge=1, le=365),
+):
+    """Ext 06: separate duplicate reports of one incident from recurring hotspots."""
+    user.require("admin", "reviewer")
+    from app.modules.hotspots import HotspotConfig, analyze_hotspots
+
+    rows = s.rows(
+        """select g.tracking_id, g.category, g.status, g.created, g.resolved,
+        g.incident as incident_id, g.restricted, g.identity_hidden,
+        g.intake->>'taluka' as taluka,
+        st_y(l.point::geometry) as latitude,
+        st_x(l.point::geometry) as longitude
+        from grievances g
+        join grievance_locations l on l.org=g.org and l.gid=g.id
+        where g.org=:o and not g.restricted and not g.identity_hidden
+          and g.created >= now() - make_interval(days => :days)
+          and (:c = '' or g.category = :c)
+        order by g.created desc limit 5000""",
+        o=user.org,
+        days=window_days,
+        c=category,
+    )
+    return analyze_hotspots(
+        [dict(r) for r in rows],
+        config=HotspotConfig(
+            radius_m=radius_m,
+            window_days=window_days,
+            min_gap_days=min_gap_days,
+        ),
+    )
+
+
 @router.get("/preferences")
 def preferences(s: DB, user: User):
     from app.core.config import settings
