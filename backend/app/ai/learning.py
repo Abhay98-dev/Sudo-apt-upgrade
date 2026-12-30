@@ -224,7 +224,7 @@ def learn(event, usage):
             m=providers.space(),
             d=example.description,
         )
-    with span(trace, "memory.learn") as metadata:
+    with span(trace, "memory.learn", usage) as metadata:
         if cached:
             vector = json.loads(cached.vec)
             metadata["result"] = "reused"

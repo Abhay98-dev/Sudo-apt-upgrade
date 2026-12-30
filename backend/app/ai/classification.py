@@ -27,7 +27,9 @@ def rank(org, revision, text, correlation, cache):
         return None
     with span(correlation, "category.search") as metadata:
         try:
-            vector = providers.embed(text, [])
+            usage = []
+            with span(correlation, "embedding", usage):
+                vector = providers.embed(text, usage)
         except providers.Unavailable:
             metadata["result"] = "unavailable"
             return None

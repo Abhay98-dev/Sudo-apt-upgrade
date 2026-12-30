@@ -52,8 +52,46 @@ def checkpoint():
     )
 
 
+STEPS = ["understand", "memory", "duplicates", "policy", "predict", "authorize", "gate"]
+
+
+def observation(name, state, result, final):
+    """Describe one finished step. The telemetry module decides what may leave."""
+    e = result.get("evidence", {})
+    plan = result.get("plan", {})
+    restricted = bool(state.get("restricted") or result.get("restricted"))
+    reason = final if name == "gate" else plan.get("reason") or result.get("reason")
+    history = e.get("history", []) if name == "memory" else []
+    fields = {
+        "result": result.get("outcome", "ok"),
+        "reason": reason,
+        "outcome": e.get("decision") if name == "duplicates" else result.get("outcome"),
+        "confidence": e.get("confidence"),
+        "review": result.get("outcome") == "review" if name == "gate" else bool(reason),
+        "policy": e.get("policy"),
+        "refs": [r["id"] for r in history],
+        "similarity": max((r["similarity"] for r in history), default=None),
+        "count": len(e.get("candidates", [])) if name == "duplicates" else None,
+        "risk": result.get("estimate", {}).get("risk"),
+    }
+    if name == "gate":
+        fields["handoff"] = "human" if fields["review"] else None
+    else:
+        fields["handoff"] = "gate" if restricted else STEPS[STEPS.index(name) + 1]
+    # A protected case never names its service in a trace.
+    if not restricted and name != "understand":
+        fields["policy_rule"] = state.get("category")
+    if name in ("policy", "authorize"):
+        route = plan.get("route") or result.get("proposal")
+        fields["action"] = (
+            "review" if reason or not route else "link" if route.get("incident") else "assign"
+        )
+    return fields
+
+
 def workflow(event, usage):
     org, gid = event["org"], event["gid"]
+    final = {}  # The reason behind the last action, for the trace only.
 
     with db() as s:
         correlation = s.one("select trace_id from grievances where org=:o and id=:i", o=org, i=gid)[
@@ -167,13 +205,9 @@ def workflow(event, usage):
                 or d["confidence"] < settings.match_threshold,
             )
         else:
-            with span(correlation, "classification") as measurement:
+            with span(correlation, "classification", usage):
                 result = providers.analyze(mask(text), categories, usage)
                 summary_for_search = result.summary
-                if usage:
-                    measurement.update(
-                        provider=usage[-1].get("provider"), tokens=usage[-1].get("tokens")
-                    )
         if result.sensitivity_flags or sensitive(result.summary) or result.category == "SENSITIVE":
             return {"restricted": True, "reason": "Sensitivity flag", "evidence": evidence}
         evidence.update(
@@ -194,7 +228,7 @@ def workflow(event, usage):
             # Here a model chose the category from this text, so a person confirms it.
             reason = "Complaint contains an instruction to the system"
         try:
-            with span(correlation, "embedding") as measurement:
+            with span(correlation, "embedding", usage) as measurement:
                 vector = (
                     json.loads(cached["vec"])
                     if cached
@@ -202,10 +236,6 @@ def workflow(event, usage):
                 )
                 if cached:
                     measurement["result"] = "reused"
-                if usage:
-                    measurement.update(
-                        provider=usage[-1].get("provider"), tokens=usage[-1].get("tokens")
-                    )
         except providers.Unavailable:
             vector = []
             reason = reason or "Semantic lookup unavailable"
@@ -304,6 +334,7 @@ def workflow(event, usage):
     def gate(state):
         with db.begin() as s:
             result = ActionExecution().run(s, event, state)
+            final["reason"] = result.reason
             return {"outcome": result.outcome}
 
     def wait_review(state):
@@ -318,17 +349,7 @@ def workflow(event, usage):
         def invoke(state):
             with span(correlation, name) as metadata:
                 result = node(state)
-                e = result.get("evidence", {})
-                metadata.update(
-                    result=result.get("outcome", "ok"),
-                    handoff=name,
-                    confidence=e.get("confidence"),
-                    review=bool(result.get("reason")),
-                    policy=e.get("policy"),
-                    refs=[r["id"] for r in e.get("history", [])],
-                    count=len(e.get("candidates", [])),
-                    risk=result.get("estimate", {}).get("risk"),
-                )
+                metadata.update(observation(name, state, result, final.get("reason")))
                 return result
 
         return invoke
