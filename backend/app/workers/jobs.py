@@ -51,7 +51,7 @@ def publish():
             deliver.apply_async(
                 args=[str(e["id"])],
                 task_id=str(e["id"]),
-                queue="notifications" if e["kind"] in ("notify", "email") else "ai",
+                queue="notifications" if e["kind"] in ("notify", "email", "whatsapp") else "ai",
                 retry=False,
                 headers={"queued": time.time()},
             )
@@ -92,6 +92,24 @@ def notify(s, e):
     if settings.smtp_host:
         for r in recipients:
             emit(s, e["org"], e["gid"], "email", uid=r["uid"])
+    if settings.whatsapp_enabled and settings.twilio_account_sid and settings.twilio_auth_token:
+        for r in recipients:
+            active_wa = s.one(
+                """select 1 from whatsapp_sessions where org=:o and uid=:u
+                and last_inbound_at > now() - interval '24 hours'""",
+                o=e["org"],
+                u=r["uid"],
+            )
+            if active_wa:
+                emit(
+                    s,
+                    e["org"],
+                    e["gid"],
+                    "whatsapp",
+                    uid=r["uid"],
+                    message=p["message"],
+                    language=language,
+                )
 
 
 def claim(s, eid):
@@ -272,6 +290,10 @@ def deliver(eid):
             from app.modules.mail import mail
 
             mail(event)
+        elif event["kind"] == "whatsapp":
+            from app.modules.whatsapp_twilio import send_whatsapp_update
+
+            send_whatsapp_update(event)
         elif event["kind"] == "learn":
             from app.ai.learning import learn
 
@@ -302,6 +324,13 @@ def deliver(eid):
             {key: item.get(key) for key in ("provider", "status", "error", "ms")} for item in usage
         ],
     )
+
+
+@app.task(name="civic.whatsapp_inbound")
+def process_whatsapp_message(payload):
+    from app.modules.whatsapp_twilio import handle_inbound_message
+
+    handle_inbound_message(payload)
 
 
 if __name__ == "__main__":

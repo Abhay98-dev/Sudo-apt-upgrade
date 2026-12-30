@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_username: str = ""
     smtp_password: str = ""
+    whatsapp_enabled: bool = False
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_whatsapp_from: str = "whatsapp:+14155238886"
     provider_timeout: float = Field(12, gt=0, le=60)
     gemini_read_timeout: float = Field(22, gt=0, le=40)
     ai_request_rpm: int = Field(30, ge=1, le=600)

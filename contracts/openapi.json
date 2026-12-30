@@ -2962,6 +2962,23 @@
         },
         "summary": "Receive"
       }
+    },
+    "/webhooks/whatsapp/twilio": {
+      "post": {
+        "description": "Verify Twilio signature, enqueue inbound processing, and ACK quickly.",
+        "operationId": "twilio_webhook_webhooks_whatsapp_twilio_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Twilio Webhook"
+      }
     }
   }
 }
