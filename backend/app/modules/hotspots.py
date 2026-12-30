@@ -198,7 +198,7 @@ def analyze_hotspots(
         if created is None:
             continue
         age_days = (ref_now - created).total_seconds() / 86_400.0
-        if age_days > config.window_days:
+        if age_days < 0 or age_days > config.window_days:
             continue
         visible.append(
             {
@@ -222,8 +222,11 @@ def analyze_hotspots(
         created_first = members[0]["_created"]
         created_last = members[-1]["_created"]
         resolved_times = [r["_resolved"] for r in members if r["_resolved"] is not None]
-        is_repaired = bool(resolved_times) or any(
-            str(r.get("status", "")).upper() in ("RESOLVED", "CLOSED") for r in members
+        is_repaired = all(
+            str(r.get("status", "")).upper() in ("RESOLVED", "CLOSED")
+            and r["_resolved"] is not None
+            and r["_created"] <= r["_resolved"] <= ref_now
+            for r in members
         )
         avg_lat = sum(float(r["latitude"]) for r in members) / len(members)
         avg_lon = sum(float(r["longitude"]) for r in members) / len(members)
@@ -234,6 +237,16 @@ def analyze_hotspots(
             "categories": categories,
             "report_count": len(members),
             "tracking_ids": [str(r["tracking_id"]) for r in members],
+            "reports": [
+                {
+                    "tracking_id": str(r["tracking_id"]),
+                    "created": r["_created"].isoformat(),
+                    "latitude": round(float(r["latitude"]), 3),
+                    "longitude": round(float(r["longitude"]), 3),
+                    "taluka": r.get("taluka"),
+                }
+                for r in members
+            ],
             "first_reported": created_first.isoformat(),
             "last_reported": created_last.isoformat(),
             "repaired": is_repaired,
@@ -258,6 +271,7 @@ def analyze_hotspots(
                     "category": summary["category"],
                     "report_count": len(members),
                     "tracking_ids": summary["tracking_ids"],
+                    "reports": summary["reports"],
                     "first_reported": summary["first_reported"],
                     "last_reported": summary["last_reported"],
                     "broad_location": summary["broad_location"],
@@ -284,24 +298,27 @@ def analyze_hotspots(
 
         repaired_before_next = 0
         gaps_days: list[float] = []
-        # Track the most recent repaired incident per category so a repeat requires
+        # Track the first completed repair per category so a repeat requires
         # an earlier repair followed by a later incident in the SAME category.
-        last_repaired_by_cat: dict[str, dict[str, Any]] = {}
+        earliest_repair: dict[str, datetime] = {}
         for prev, nxt in pairwise(cluster):
             gap = (nxt["_created"] - prev["_created"]).total_seconds() / 86_400.0
             gaps_days.append(round(gap, 1))
         for item in cluster:
-            matched_repeat = False
-            for cat in item["categories"]:
-                prior = last_repaired_by_cat.get(cat)
-                if prior and (prior["_resolved"] is None or prior["_resolved"] <= item["_created"]):
-                    matched_repeat = True
-                    break
-            if matched_repeat:
+            # The gap applies to the actual repair and recurrence, even when an
+            # unrelated, older complaint makes the entire cluster span months.
+            if any(
+                cat in earliest_repair
+                and item["_created"] > earliest_repair[cat]
+                and (item["_created"] - earliest_repair[cat]).days >= config.min_gap_days
+                for cat in item["categories"]
+            ):
                 repaired_before_next += 1
             if item["repaired"]:
                 for cat in item["categories"]:
-                    last_repaired_by_cat[cat] = item
+                    earliest_repair[cat] = min(
+                        item["_resolved"], earliest_repair.get(cat, item["_resolved"])
+                    )
 
         if repaired_before_next == 0:
             continue
@@ -317,6 +334,7 @@ def analyze_hotspots(
             {
                 "incident_id": item["incident_id"],
                 "tracking_ids": item["tracking_ids"],
+                "reports": item["reports"],
                 "category": item["category"],
                 "first_reported": item["first_reported"],
                 "resolved_at": item["resolved_at"],

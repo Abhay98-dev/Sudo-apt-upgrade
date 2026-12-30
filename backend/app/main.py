@@ -25,6 +25,7 @@ from app.modules.dispatch import router as dispatch
 from app.modules.live_policy import router as policy
 from app.modules.media import router as media
 from app.modules.operations import router as operations
+from app.modules.proof import router as proof
 from app.modules.reviews import router as reviews
 
 structlog.configure(
@@ -200,5 +201,6 @@ app.include_router(intake)
 app.include_router(dispatch)
 app.include_router(reviews)
 
+app.include_router(proof)
 app.include_router(media)
 app.include_router(operations)

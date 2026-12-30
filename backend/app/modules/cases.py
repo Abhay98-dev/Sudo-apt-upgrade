@@ -251,8 +251,22 @@ def detail(s, user, gid):
         g=gid,
     )
     data["attachments"] = s.rows(
-        "select id,mime from attachments where org=:o and gid=:g and verified", o=user.org, g=gid
+        """select a.id,a.mime from attachments a where a.org=:o and a.gid=:g and a.verified
+        and (:staff or a.owner_id=:u or exists(select 1 from evidence_checks e
+          where e.org=a.org and e.gid=a.gid and e.attachment=a.id and e.decision='approved'))
+        order by a.created,a.id""",
+        o=user.org,
+        g=gid,
+        u=user.uid,
+        staff=user.role != "citizen",
     )
+    if user.role in ("officer", "reviewer", "admin"):
+        data["evidence_checks"] = s.rows(
+            """select attachment,before_id,version,report,note,created,decision,reason,decided_at
+            from evidence_checks where org=:o and gid=:g order by created desc""",
+            o=user.org,
+            g=gid,
+        )
     if user.role in ("admin", "reviewer"):
         data["audit"] = s.rows(
             "select event,actor_type,created,details from audit_logs where org=:o and target=:g order by id desc limit 30",

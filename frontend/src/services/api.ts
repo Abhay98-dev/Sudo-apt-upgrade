@@ -1,3 +1,4 @@
+import type { PhotoVerification } from "../components/CaseParts";
 import type { Policy } from "../components/PolicyDetails";
 import { createClient } from "@supabase/supabase-js";
 import { QueryClient, useQuery } from "@tanstack/react-query";
@@ -66,6 +67,16 @@ export type Detail = Case & {
   version: number;
   officer?: string;
   incident?: string;
+  evidence_checks?: {
+    attachment: string;
+    before_id: string | null;
+    version: number;
+    report: PhotoVerification;
+    created: string;
+    note: string;
+    decision: "approved" | "rejected" | null;
+    reason: string | null;
+  }[];
   attachments: { id: string; mime: string }[];
   location?: { latitude: number; longitude: number; address: string };
   history: { status: string; created: string; note: string }[];

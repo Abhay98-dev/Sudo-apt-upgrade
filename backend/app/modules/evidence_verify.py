@@ -303,6 +303,7 @@ def verify_resolution_evidence(
     after: ImageEvidence,
     complaint_created: datetime | str | None,
     incident_pin: tuple[float, float] | None = None,
+    checked_at: datetime | None = None,
     before: ImageEvidence | None = None,
     archive: list[dict[str, Any]] | None = None,
     evidence_mode: str = "before_after",
@@ -328,10 +329,34 @@ def verify_resolution_evidence(
             f"After photo is clear enough for inspection ({after.width}x{after.height})."
         )
 
+    if before:
+        if before.sharpness < min_sharpness:
+            report.uncertain.append("Before photo lacks detail. Ask for a clearer starting view.")
+        if not before.exif_time:
+            report.uncertain.append(
+                "Before photo has no capture time. Confirm the sequence manually."
+            )
+        if before.exif_lat is not None and before.exif_lng is not None:
+            if (
+                incident_pin
+                and _haversine_m(before.exif_lat, before.exif_lng, *incident_pin)
+                > max_gps_distance_m
+            ):
+                report.suspicious.append("Before photo is away from the confirmed location.")
+            if (
+                after.exif_lat is not None
+                and after.exif_lng is not None
+                and _haversine_m(before.exif_lat, before.exif_lng, after.exif_lat, after.exif_lng)
+                > max_gps_distance_m
+            ):
+                report.suspicious.append(
+                    "Before and after photos appear to show different locations."
+                )
+
     # 2. Before vs after photo comparison.
-    if evidence_mode == "before_after" and before is None:
+    if before is None:
         report.uncertain.append(
-            "No before photo is attached for side-by-side comparison under before_after mode."
+            "Before photo details are unavailable. Compare the original complaint with the site."
         )
     elif before is not None:
         if after.sha256 == before.sha256:
@@ -350,37 +375,54 @@ def verify_resolution_evidence(
                     f"({crop_label}, distance {crop_dist})."
                 )
             else:
+                regions = {
+                    k: hamming_distance(h, before.crop_hashes[k])
+                    for k, h in after.crop_hashes.items()
+                    if k in before.crop_hashes
+                }
+                region = (
+                    max(regions, key=regions.get).replace("_", " ") if regions else "full frame"
+                )
                 report.matched.append(
-                    "After photo shows visual difference from the before photo "
-                    "(not an exact or cropped copy)."
+                    f"Light and dark patterns changed in {full_dist} of 64 comparisons. "
+                    f"The strongest change appears in the {region} region. "
+                    "Check the reported defect against both views. Lighting or angle can also change the pattern."
                 )
 
     # 3. Archive reuse check across other cases.
     for item in archive or ():
-        ref_id = str(item.get("tracking_id") or item.get("attachment_id") or "prior_case")
+        ref_id = item.get("tracking_id") or item.get("attachment_id")
+        source = f"case {ref_id}" if ref_id else "an earlier submission"
         if item.get("sha256") and item["sha256"] == after.sha256:
-            report.suspicious.append(f"Exact photo file was already used on case {ref_id}.")
+            report.suspicious.append(f"The same file appears in {source}.")
             break
         other_hash = str(item.get("dhash") or "")
         if (
             other_hash
             and hamming_distance(after.dhash, other_hash) <= DHASH_EXACT_OR_RECOMPRESSED_MAX
         ):
-            report.suspicious.append(
-                f"Photo visually matches a previously submitted image from case {ref_id}."
-            )
+            report.suspicious.append(f"The photo visually matches an image from {source}.")
             break
         crop_hit, crop_dist, crop_label = _crop_similarity_hit(after, item)
         if crop_hit:
             report.suspicious.append(
-                f"Photo may be a cropped copy of an image from case {ref_id} "
+                f"Photo may be a cropped copy of an image from {source} "
                 f"({crop_label}, distance {crop_dist})."
             )
             break
 
     # 4. EXIF timestamp check (missing => uncertain, NOT cheating).
     after_dt = _as_utc(after.exif_time)
-    if after_dt is None:
+    before_dt = _as_utc(before.exif_time) if before else None
+    if after_dt and before_dt and after_dt < before_dt:
+        report.suspicious.append("After photo predates the before photo.")
+    if (
+        checked_at is not None
+        and after_dt is not None
+        and after_dt > checked_at + timedelta(minutes=DEFAULT_TIME_SKEW_MINUTES)
+    ):
+        report.uncertain.append("Capture time is in the future. Check the camera clock.")
+    elif after_dt is None:
         report.uncertain.append(
             "EXIF capture timestamp is missing; ask for corroborating evidence "
             "(does not prove wrongdoing)."
@@ -390,7 +432,9 @@ def verify_resolution_evidence(
         if after_dt.timestamp() + skew_s < created_dt.timestamp():
             report.suspicious.append("Photo capture timestamp precedes complaint submission time.")
         else:
-            report.matched.append("Photo capture timestamp is after complaint submission.")
+            report.matched.append(
+                "Capture time is consistent with complaint submission within the camera clock tolerance."
+            )
 
     # 5. EXIF GPS distance check (missing => uncertain, NOT cheating).
     if after.exif_lat is None or after.exif_lng is None:

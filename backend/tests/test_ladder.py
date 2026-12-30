@@ -76,7 +76,21 @@ def test_dispute_sla(master, monkeypatch):  # noqa: F811
                 u=demo_id(user),
                 i=gid,
             )["id"]
-    resolved = act(c, active, "resolve", note="Repaired", evidence=str(proof)).json()
+    submitted = act(c, active, "resolve", note="Repaired", evidence=str(proof)).json()
+    assert submitted["status"] == "IN_PROGRESS"
+    assert (
+        master("reviewer")
+        .post(
+            path + "/evidence/" + str(proof),
+            json={
+                "version": active["version"],
+                "approve": True,
+                "reason": "Site checked in person",
+            },
+        )
+        .is_success
+    )
+    resolved = act(master("ROADS"), active, "resolve", note="Repaired", evidence=str(proof)).json()
     assert resolved["status"] == "RESOLVED"
     reply = act(master(), resolved, "reopen", note="Still broken")
     assert reply.is_success, reply.text

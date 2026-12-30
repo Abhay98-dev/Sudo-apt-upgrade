@@ -1,3 +1,5 @@
+import { FieldReview, PhotoQueue } from "../components/FieldReview";
+import { OfficerHotspots } from "../components/Hotspots";
 import { DeadlineHistory } from "../components/DeadlineHistory";
 import { PolicyDetails } from "../components/PolicyDetails";
 import { Timeline, Technical, ReportBody } from "../components/CaseParts";
@@ -301,6 +303,7 @@ export function Queue({ me }: { me: Actor }) {
         )}
       </PageHeader>
       {catalog.query.error && <ErrorState retry={catalog.query.refetch} />}
+      {officer && <OfficerHotspots />}
       {reviewer && team.error && <ErrorState retry={team.refetch} />}
       {q.error ? (
         <ErrorState retry={q.refetch} />
@@ -624,6 +627,7 @@ export function Reviews() {
         title={t("Reviews")}
         subtitle={t("Review the oldest requests first.")}
       />
+      <PhotoQueue />
       {catalog.query.error && <ErrorState retry={catalog.query.refetch} />}
       {q.error ? (
         <ErrorState retry={q.refetch} />
@@ -686,6 +690,11 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     [msg, show] = useState(""),
     [busy, wait] = useState(false),
     [proof, attach] = useState<File>();
+  const evidence = g.evidence_checks?.find((e) => e.version === g.version);
+  const approved = evidence?.decision === "approved" ? evidence : undefined;
+  const needsPhoto =
+    g.policy?.evidence_mode === "before_after" ||
+    evidence?.decision === "rejected";
   const policy = registry.data?.policies.find((p) => p.category === category);
   const matches = useData<Match[]>(
     "grievances/" +
@@ -735,7 +744,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
       else
         await api("grievances/" + g.id + "/actions", {
           action,
-          note,
+          note: action === "resolve" && approved ? approved.note : note,
           version: g.version,
           service_code:
             action === "confirm_service"
@@ -743,9 +752,13 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
               : undefined,
           route: action === "assign" ? route : null,
           score: action === "feedback" ? score : null,
-          evidence: action === "resolve" && proof ? await upload(proof) : null,
+          evidence:
+            action === "resolve"
+              ? (approved?.attachment ?? (proof ? await upload(proof) : null))
+              : null,
         });
       write("");
+      attach(undefined);
       show(t(review ? "Decision queued. Checking assignment…" : "Saved"));
       await cache.invalidateQueries();
     } catch (e) {
@@ -809,6 +822,12 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
                   : []
             : [];
   if (!actions.length) return null;
+  if (actions.includes("resolve") && evidence?.decision === null)
+    return (
+      <p className="hint" role="status">
+        {t("Awaiting evidence review")}
+      </p>
+    );
   return (
     <section className="panel stack">
       <h3>{review ? t(review.reason) : t("Actions")}</h3>
@@ -966,9 +985,14 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
           </p>
         </>
       )}
-      {actions.includes("resolve") && (
+      {actions.includes("resolve") && !approved && (
         <label>
-          {t("Resolution photo")}
+          {t("Resolution photo")} {needsPhoto && "*"}
+          <small>
+            {t(
+              "A reviewer checks submitted photos before you can resolve this case.",
+            )}
+          </small>
           <input
             type="file"
             accept="image/png,image/jpeg"
@@ -980,6 +1004,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
         aria-label={t(
           review ? "Decision reason (required)" : "Note or resolution details",
         )}
+        readOnly={!!approved && actions.includes("resolve")}
         disabled={busy}
         maxLength={review ? 500 : 1000}
         placeholder={
@@ -987,7 +1012,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
             ? t("Decision reason (required)")
             : t("Note or resolution details")
         }
-        value={note}
+        value={approved && actions.includes("resolve") ? approved.note : note}
         onChange={(e) => write(e.target.value)}
       />
       <div className="actions">
@@ -996,6 +1021,9 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
             key={a}
             disabled={
               busy ||
+              (a === "resolve" &&
+                !approved &&
+                (!note.trim() || (needsPhoto && !proof))) ||
               (a === "feedback" && !score) ||
               (["approve", "modify", "assign"].includes(a) &&
                 (!validOfficer || !policy?.active)) ||
@@ -1005,7 +1033,11 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
             variant={i ? "outline" : "default"}
             onClick={() => act(a)}
           >
-            {t(a)}
+            {t(
+              a === "resolve" && proof && !approved
+                ? "Send photo for review"
+                : a,
+            )}
           </Button>
         ))}
       </div>
@@ -1080,6 +1112,7 @@ export function CaseView({ me }: { me: Actor }) {
       <div className="case-grid">
         <div className="stack">
           <ReportBody g={g} />
+          {!citizen && <FieldReview key={g.id + g.version} g={g} me={me} />}
           <PolicyDetails key={g.version} g={g} citizen={citizen} />
           <DeadlineHistory g={g} />
           <Timeline history={g.history} />

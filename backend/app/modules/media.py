@@ -1,10 +1,12 @@
+import json
+import struct
 from io import BytesIO
 from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Body, HTTPException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import Field
 
 from app.core.auth import DB, User
@@ -53,6 +55,11 @@ def sanitize(content, mime):
             )
             dest = BytesIO()
             fmt = image.format
+            try:
+                image = ImageOps.exif_transpose(image)
+            except (struct.error, TypeError, KeyError, ValueError, OverflowError):
+                # A malformed orientation tag should not discard otherwise valid pixels.
+                image.load()
             if image.has_transparency_data:
                 rgba = image.convert("RGBA")
                 image = Image.new("RGB", rgba.size, "white")
@@ -105,6 +112,7 @@ def upload(
     )
     check(row and row["size"] == len(content), "Upload unavailable", 404)
     s.rollback()
+    photo = None
     if row["mime"].startswith("image"):
         import structlog
 
@@ -112,8 +120,8 @@ def upload(
 
         try:
             # Ext 04: extract EXIF time/GPS, hashes, and sharpness BEFORE sanitize() strips EXIF.
-            # Persisting staff-only metadata to DB columns waits for migration 008.
             _evidence = extract_image_evidence(content, expected_mime=row["mime"])
+            photo = json.dumps(_evidence.to_staff_dict())
             structlog.get_logger().info(
                 "image_evidence_extracted",
                 attachment_id=str(aid),
@@ -127,7 +135,17 @@ def upload(
     storage(
         "POST", f"evidence/{user.org}/{aid}", headers={"Content-Type": row["mime"]}, content=data
     )
-    s.run("update attachments set verified=true where org=:o and id=:i", o=user.org, i=aid)
+    check(
+        s.one(
+            """update attachments set verified=true,photo=cast(:photo as jsonb)
+        where org=:o and id=:i and not verified and owner_id=:u returning id""",
+            photo=photo,
+            o=user.org,
+            i=aid,
+            u=user.uid,
+        ),
+        "Upload already completed",
+    )
     if row["mime"].startswith("audio") and row["consent"]:
         emit(s, user.org, None, "speech", attachment=aid)
     s.commit()
@@ -141,6 +159,18 @@ def download(s: DB, user: User, aid: UUID):
     if row["gid"]:
         case = get(s, user, row["gid"])
         check(user.role == "citizen" or not case["identity_hidden"], "Unavailable", 404)
+        if user.role == "citizen" and row["owner_id"] != user.uid:
+            check(
+                s.one(
+                    """select 1 from evidence_checks where org=:o and gid=:g
+                and attachment=:a and decision='approved'""",
+                    o=user.org,
+                    g=row["gid"],
+                    a=aid,
+                ),
+                "Unavailable",
+                404,
+            )
     else:
         check(row["owner_id"] == user.uid, "Unavailable", 404)
     s.rollback()

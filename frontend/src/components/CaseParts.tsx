@@ -72,7 +72,11 @@ export function Timeline({ history }: { history: Detail["history"] }) {
     </section>
   );
 }
-function EvidenceFile({ file }: { file: Detail["attachments"][number] }) {
+export function EvidenceFile({
+  file,
+}: {
+  file: Detail["attachments"][number];
+}) {
   const { t } = useTranslation();
   const [preview, open] = useState(false),
     [failed, fail] = useState(false);
@@ -352,6 +356,7 @@ export type PhotoVerification = {
   ai_confirms_repair: boolean;
   summary: string;
   gps_distance_m?: number | null;
+  details?: { archive_scope?: string };
 };
 
 /** Ext 04: staff-only evidence breakdown. Missing EXIF / blur never proves wrongdoing. */
@@ -365,6 +370,9 @@ export function PhotoVerificationCard({
     <section className="panel stack">
       <h3>{t("Photo evidence check")}</h3>
       <p>{report.summary}</p>
+      {report.details?.archive_scope && (
+        <small>{report.details.archive_scope}</small>
+      )}
       {report.gps_distance_m != null && (
         <small>
           {t("Distance from incident pin")}: {Math.round(report.gps_distance_m)}{" "}

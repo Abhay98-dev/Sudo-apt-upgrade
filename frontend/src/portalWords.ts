@@ -1,4 +1,35 @@
 export const portalWords: Record<string, [string, string]> = {
+  "Repair photos awaiting review": [
+    "जाँच के लिए मरम्मत की तस्वीरें",
+    "तपासणीसाठी दुरुस्तीचे फोटो",
+  ],
+  "Before photo": ["पहले की तस्वीर", "आधीचा फोटो"],
+  "After photo": ["बाद की तस्वीर", "नंतरचा फोटो"],
+  "Evidence approved": ["सबूत स्वीकृत", "पुरावा मंजूर"],
+  "Replacement requested": ["नई तस्वीर मांगी गई", "नवीन फोटो मागितला"],
+  "Awaiting evidence review": ["सबूत की जाँच बाकी है", "पुराव्याची तपासणी बाकी आहे"],
+  "Previous case version": ["पुराना संस्करण", "मागील आवृत्ती"],
+  "Approve evidence": ["सबूत स्वीकार करें", "पुरावा मंजूर करा"],
+  "Request another photo": ["नई तस्वीर माँगें", "नवीन फोटो मागवा"],
+  "Send photo for review": ["जाँच के लिए तस्वीर भेजें", "तपासणीसाठी फोटो पाठवा"],
+  "A reviewer checks submitted photos before you can resolve this case.": [
+    "समाधान से पहले समीक्षक तस्वीरों की जाँच करेंगे।",
+    "निराकरणापूर्वी पुनरावलोकन अधिकारी फोटो तपासतील.",
+  ],
+  "Preventive inspections": ["निवारक निरीक्षण", "प्रतिबंधात्मक तपासण्या"],
+  "Only your assigned reports are compared. Recommendations do not create work orders.":
+    [
+      "केवल आपको सौंपी गई शिकायतों की तुलना की जाती है। सिफारिश से कार्य आदेश नहीं बनता।",
+      "फक्त तुमच्याकडील तक्रारींची तुलना होते. शिफारशीमुळे कार्यादेश तयार होत नाही.",
+    ],
+  "Recommend inspection": ["निरीक्षण की सिफारिश करें", "तपासणीची शिफारस करा"],
+  "Decline inspection": ["निरीक्षण अस्वीकार करें", "तपासणी नाकारा"],
+  "Inspection recommended": ["निरीक्षण की सिफारिश की गई", "तपासणीची शिफारस केली"],
+  "Inspection declined": ["निरीक्षण अस्वीकृत", "तपासणी नाकारली"],
+  "Showing the latest 5,000 reports.": [
+    "नवीनतम 5,000 शिकायतें दिखाई गई हैं।",
+    "नवीनतम 5,000 तक्रारी दाखवल्या आहेत.",
+  ],
   "Sort by": ["क्रम चुनें", "क्रम निवडा"],
   Ascending: ["आरोही", "चढता क्रम"],
   Descending: ["अवरोही", "उतरता क्रम"],

@@ -349,29 +349,10 @@ def progress(s, g, actor, body):
 
         m = rules(s, o).get(g["category"])
         paired = m and m.get("evidence_mode") == "before_after"
-        if paired:
-            check(
-                body.evidence
-                and s.one(
-                    """select 1 from attachments where org=:o and gid=:i and owner_id=:u
-            and verified and mime like 'image/%'""",
-                    o=o,
-                    i=i,
-                    u=g["citizen"],
-                ),
-                "Before and after photos required",
-                422,
-            )
-        if body.evidence:
-            check(
-                s.one(
-                    """update attachments set gid=:i where org=:o and owner_id=:u and id=:a and verified and gid is null and mime like 'image/%' returning id""",
-                    o=o,
-                    i=i,
-                    u=actor.uid,
-                    a=body.evidence,
-                )
-            )
+        from app.modules.proof import inspect
+
+        if not inspect(s, g, actor, body, paired):
+            return
     status = "RESOLVED" if resolving else "IN_PROGRESS"
     if k:
         lock(s, f"{o}:{g['category']}")
