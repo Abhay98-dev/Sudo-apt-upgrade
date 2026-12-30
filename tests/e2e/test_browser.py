@@ -32,7 +32,8 @@ def test_browser(monkeypatch):
     thread.start()
     web = Path("../frontend").resolve()
     process = subprocess.Popen(
-        [web / "node_modules/.bin/vite", "--host", "127.0.0.1", "--port", "15173", "--strictPort"],
+        ["node", str(web / "node_modules/vite/bin/vite.js")]
+        + ["--host", "127.0.0.1", "--port", "15173", "--strictPort"],
         cwd=web,
         env={
             **os.environ,

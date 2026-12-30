@@ -7,17 +7,157 @@ import { Button } from "../components/ui/button";
 import { ErrorState, Skeleton } from "../components/Shared";
 import type { Policy } from "../components/PolicyDetails";
 
+type Change<T> = { code: string; title: string; before: T; after: T };
 type Version = {
   active: boolean;
   generation: number;
-  created: string;
-  revision: string;
+  created: string | null;
+  revision: string | null;
+  status: "active" | "superseded" | "available" | "locked" | "invalid";
+  error: string | null;
+  files_changed: boolean;
+  categories: number;
+  changes: {
+    added: string[];
+    departments: Change<string>[];
+    sla: Change<number>[];
+    fields: Change<string[]>[];
+  } | null;
 };
+type Refusal = { fixture: string; rejected: boolean; reason: string | null };
+type Step = "Validating" | "Activating" | "Activated" | "Failed";
+const STATUS = {
+  active: "Active",
+  superseded: "Superseded",
+  available: "Ready to activate",
+  locked: "Activate the previous version first",
+  invalid: "Invalid files",
+};
+// A new policy moves reports, deadlines and questions. Support data stays cached.
+const AFFECTED =
+  /^(admin\/|policies\/|catalog|departments|grievances|officers|reviews|notifications|analytics|incidents)/;
+
+function Changes<T>({
+  title,
+  rows,
+  text,
+}: {
+  title: string;
+  rows: Change<T>[];
+  text: (value: T) => string;
+}) {
+  const { t } = useTranslation();
+  if (!rows.length) return null;
+  return (
+    <details>
+      <summary>
+        {t(title)} ({rows.length})
+      </summary>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.code}>
+            {r.code} · {t(r.title)}: {text(r.before)} → {text(r.after)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function VersionCard({ row }: { row: Version }) {
+  const { t } = useTranslation();
+  const c = row.changes;
+  return (
+    <article className="stack" aria-label={"V" + row.generation}>
+      <p>
+        <strong>
+          V{row.generation} · {t(STATUS[row.status])}
+        </strong>{" "}
+        · {row.categories} {t("services")}
+        {row.created && (
+          <>
+            {" "}
+            · {t("Activated")} {date(row.created)}
+          </>
+        )}
+        {row.revision && <> · {row.revision.slice(0, 12)}</>}
+      </p>
+      <p>
+        {row.error ? (
+          <span role="alert">{row.error}</span>
+        ) : (
+          t("The version files passed every check.")
+        )}
+      </p>
+      {row.files_changed && (
+        <p role="alert">
+          {t("The files on disk differ from the installed version.")}
+        </p>
+      )}
+      {c && (
+        <>
+          {!!c.added.length && (
+            <p>
+              {t("New services")} ({c.added.length}): {c.added.join(", ")}
+            </p>
+          )}
+          <Changes
+            title="Department changes"
+            rows={c.departments}
+            text={(v) => v}
+          />
+          <Changes
+            title="Deadline changes"
+            rows={c.sla}
+            text={(v) => v + " " + t("days")}
+          />
+          <Changes
+            title="Required answer changes"
+            rows={c.fields}
+            text={(v) => v.map((k) => t(k)).join(", ") || t("None")}
+          />
+        </>
+      )}
+    </article>
+  );
+}
+
+function RefusedFiles() {
+  const { t } = useTranslation();
+  const [open, show] = useState(false);
+  const checks = useData<Refusal[]>("admin/policy-updates/rejected", open);
+  return (
+    <section className="panel stack">
+      <h3>{t("Test invalid policy files")}</h3>
+      <p>
+        {t("This checks four broken sample files. The active policy is safe.")}
+      </p>
+      {!open ? (
+        <Button onClick={() => show(true)}>{t("Run the check")}</Button>
+      ) : checks.error ? (
+        <ErrorState retry={checks.refetch} />
+      ) : !checks.data ? (
+        <Skeleton />
+      ) : (
+        <ul>
+          {checks.data.map((r) => (
+            <li key={r.fixture}>
+              <strong>{r.fixture}</strong> ·{" "}
+              {r.rejected ? t("Refused") : t("Accepted by mistake")}
+              {r.reason && <> · {r.reason}</>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export default function Policies() {
   const { t } = useTranslation();
   const versions = useData<Version[]>("admin/policy-updates");
-  const [busy, wait] = useState(false),
-    [message, show] = useState("");
+  const [step, go] = useState<{ name: Step; version: number; note?: string }>();
+  const busy = step?.name === "Validating" || step?.name === "Activating";
   const [code, change] = useState("C001"),
     [area, setArea] = useState("Nanded");
   const catalog = useCatalog();
@@ -27,23 +167,43 @@ export default function Policies() {
     "policies/" + code + "?taluka=" + encodeURIComponent(area),
     !!active,
   );
-  async function activate() {
-    if (
-      !active ||
-      !window.confirm(t("Recheck every open report under the next version?"))
-    )
+  const next = versions.data?.find((r) => r.status === "available");
+  async function activate(version: number) {
+    if (!window.confirm(t("Recheck every open report under the next version?")))
       return;
-    wait(true);
-    show("");
-    try {
-      await api("admin/policy-updates", { version: "V" + (active + 1) });
-      await cache.invalidateQueries();
-      show(t("Saved"));
-    } catch (e) {
-      show(String(e));
-    } finally {
-      wait(false);
+    go({ name: "Validating", version });
+    const checked = (await versions.refetch()).data?.find(
+      (r) => r.generation === version,
+    );
+    if (checked?.status !== "available") {
+      go({
+        name: checked?.active ? "Activated" : "Failed",
+        version,
+        note: checked?.error || undefined,
+      });
+      return;
     }
+    go({ name: "Activating", version });
+    let note: string | undefined;
+    try {
+      await api("admin/policy-updates", { version: "V" + version });
+    } catch (e) {
+      note = e instanceof Error ? e.message : String(e);
+    }
+    // The answer can be lost after the commit, so the saved state decides.
+    const saved = (await versions.refetch()).data?.find(
+      (r) => r.generation === version,
+    );
+    const done = note ? !!saved?.active : true;
+    go({
+      name: done ? "Activated" : "Failed",
+      version,
+      note: done ? "" : note,
+    });
+    if (done)
+      await cache.invalidateQueries({
+        predicate: (q) => AFFECTED.test(String(q.queryKey[0])),
+      });
   }
   if (versions.error) return <ErrorState retry={versions.refetch} />;
   if (!versions.data) return <Skeleton />;
@@ -53,23 +213,26 @@ export default function Policies() {
       <h1>{t("Live policies")}</h1>
       <section className="panel stack">
         {versions.data.map((r) => (
-          <p key={r.revision}>
-            <strong>
-              V{r.generation} · {r.active ? t("Active") : t("Previous")}
-            </strong>{" "}
-            · {date(r.created)} · {r.revision.slice(0, 12)}
-          </p>
+          <VersionCard key={r.generation} row={r} />
         ))}
         {!active ? (
           <p>{t("Import V1 before activating updates.")}</p>
         ) : (
-          active < 4 && (
-            <Button onClick={activate} disabled={busy}>
-              {t("Activate")} V{active + 1}
+          next && (
+            <Button onClick={() => activate(next.generation)} disabled={busy}>
+              {t("Activate")} V{next.generation}
             </Button>
           )
         )}
-        {message && <p role="status">{message}</p>}
+        {step && (
+          <p role="status">
+            V{step.version} · {t(step.name)}
+            {step.note && <> · {t(step.note)}</>}
+          </p>
+        )}
+        {step?.name === "Failed" && (
+          <p>{t("The previous policy is still active.")}</p>
+        )}
       </section>
       {active && (
         <section className="panel stack">
@@ -120,6 +283,7 @@ export default function Policies() {
           )}
         </section>
       )}
+      <RefusedFiles />
       <OfficerLevels />
     </div>
   );

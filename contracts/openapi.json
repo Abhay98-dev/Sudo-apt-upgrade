@@ -1356,6 +1356,7 @@
     },
     "/api/v1/admin/policy-updates": {
       "get": {
+        "description": "List V1 to V4 with their status, validation result and changes.",
         "operationId": "versions_api_v1_admin_policy_updates_get",
         "responses": {
           "200": {
@@ -1412,6 +1413,28 @@
           }
         ],
         "summary": "Activate"
+      }
+    },
+    "/api/v1/admin/policy-updates/rejected": {
+      "get": {
+        "description": "Show how the supplied invalid files are refused. This never changes a policy.",
+        "operationId": "rejected_versions_api_v1_admin_policy_updates_rejected_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rejected Versions"
       }
     },
     "/api/v1/analytics/hotspots": {

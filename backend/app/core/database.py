@@ -34,6 +34,32 @@ class Store(Session):
     def rows(self, query, **params):
         return self.run(query, **params).mappings().all()
 
+    def many(self, query, rows):
+        """Run one write for many rows. The driver pipelines them, so the network cost is
+        a couple of round trips however many rows there are."""
+        if rows:
+            self.execute(text(query), rows)
+
+
+class Batch:
+    """Collect writes that do not read each other's results, then send them together.
+
+    Statements with the same SQL keep their order. Different statements run in the order
+    in which each SQL text was first used.
+    """
+
+    def __init__(self, s):
+        self.s = s
+        self.writes = {}
+
+    def run(self, query, **params):
+        self.writes.setdefault(query, []).append(params)
+
+    def flush(self):
+        writes, self.writes = self.writes, {}
+        for query, rows in writes.items():
+            self.s.many(query, rows)
+
 
 db = sessionmaker(engine, class_=Store)
 
