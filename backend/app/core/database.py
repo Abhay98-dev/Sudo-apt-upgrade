@@ -114,8 +114,13 @@ class ReadStore(Store):
         return super().run(query, **params)
 
 
-# Shares the pool above; only the transaction mode differs.
-reads = sessionmaker(engine.execution_options(isolation_level="AUTOCOMMIT"), class_=ReadStore)
+# These share the pool above; only the transaction mode differs.
+instant = engine.execution_options(isolation_level="AUTOCOMMIT")
+reads = sessionmaker(instant, class_=ReadStore)
+# For a write that is one single statement. PostgreSQL makes one statement atomic and keeps
+# its row locks until it ends, so BEGIN and COMMIT would only add two network round trips.
+# Every statement is saved at once: use `db` when two statements must succeed together.
+single = sessionmaker(instant, class_=Store)
 
 
 def session(request: Request):
