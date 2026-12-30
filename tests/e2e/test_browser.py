@@ -283,8 +283,57 @@ def test_browser(monkeypatch):
             expect(drawer).to_have_count(0)
             admin.get_by_role("link", name="Live policies").click()
             admin.on("dialog", lambda dialog: dialog.accept())
+            policy_url = "**/api/v1/admin/policy-updates"
+            status = admin.get_by_role("status").filter(has_text="V2")
+            previous = admin.get_by_text("The previous policy is still active.")
+
+            # The connection drops while the update is sent. Nothing reaches the server.
+            def drop(route):
+                if route.request.method == "POST":
+                    admin.unroute(policy_url)
+                    route.abort()
+                else:
+                    route.continue_()
+
+            admin.route(policy_url, drop)
             admin.get_by_role("button", name="Activate V2").click()
-            expect(admin.get_by_text("V2 · Active")).to_be_visible(timeout=12000)
+            expect(status).to_contain_text("Not confirmed yet", timeout=12000)
+            expect(admin.get_by_text("Activating again is safe", exact=False)).to_be_visible()
+            expect(previous).to_have_count(0)
+
+            # A refusal from the server is certain, so it is a real failure.
+            def refuse(route):
+                if route.request.method == "POST":
+                    route.fulfill(status=409, json={"error": {"message": "Refused in test"}})
+                else:
+                    route.continue_()
+
+            admin.route(policy_url, refuse)
+            admin.get_by_role("button", name="Activate V2").click()
+            expect(status).to_contain_text("Failed · Refused in test", timeout=12000)
+            expect(previous).to_be_visible()
+            admin.unroute(policy_url)
+            # The server saves the update, then the answer and every reload are lost.
+            saved = []
+
+            def lose(route):
+                if route.request.method == "POST":
+                    saved.append(route.fetch().status)
+                    route.abort()
+                elif saved:
+                    route.abort()
+                else:
+                    route.continue_()
+
+            admin.route(policy_url, lose)
+            admin.get_by_role("button", name="Activate V2").click()
+            expect(status).to_contain_text("Not confirmed yet", timeout=12000)
+            expect(previous).to_have_count(0)
+            assert saved == [200]
+            # The page corrects itself when the connection returns.
+            admin.unroute(policy_url)
+            expect(status).to_contain_text("V2 · Activated", timeout=15000)
+            expect(admin.get_by_text("V2 · Active", exact=True)).to_be_visible()
             expect(admin.get_by_text("Nearest public landmark", exact=False)).to_be_visible()
             person.set_viewport_size({"width": 390, "height": 844})
             person.get_by_role("link", name="Chat", exact=True).click()

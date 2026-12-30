@@ -176,6 +176,11 @@ const LIMITS: Record<string, number> = {
 };
 // The service answered and said no. Any other failure leaves the outcome unknown.
 export class Refused extends Error {}
+// No complete answer arrived, so the service may still be working on the request.
+export const unanswered = (e: unknown) =>
+  e instanceof TypeError ||
+  e instanceof DOMException ||
+  e instanceof SyntaxError;
 
 export async function api<T>(
   path: string,

@@ -1,7 +1,7 @@
 import { OfficerLevels } from "../components/OfficerLevels";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, cache, useData } from "../services/api";
+import { api, cache, Refused, unanswered, useData } from "../services/api";
 import { date, department, useCatalog } from "../services/format";
 import { Button } from "../components/ui/button";
 import { ErrorState, Skeleton } from "../components/Shared";
@@ -25,7 +25,8 @@ type Version = {
   } | null;
 };
 type Refusal = { fixture: string; rejected: boolean; reason: string | null };
-type Step = "Validating" | "Activating" | "Activated" | "Failed";
+type Step =
+  "Validating" | "Activating" | "Activated" | "Failed" | "Not confirmed yet";
 const STATUS = {
   active: "Active",
   superseded: "Superseded",
@@ -36,6 +37,16 @@ const STATUS = {
 // A new policy moves reports, deadlines and questions. Support data stays cached.
 const AFFECTED =
   /^(admin\/|policies\/|catalog|departments|grievances|officers|reviews|notifications|analytics|incidents)/;
+const refresh = () =>
+  cache.invalidateQueries({
+    predicate: (q) => AFFECTED.test(String(q.queryKey[0])),
+  });
+const installed = (rows: Version[] | undefined, version: number) =>
+  !!rows?.some(
+    (r) =>
+      r.generation === version &&
+      (r.status === "active" || r.status === "superseded"),
+  );
 
 function Changes<T>({
   title,
@@ -158,6 +169,12 @@ export default function Policies() {
   const versions = useData<Version[]>("admin/policy-updates");
   const [step, go] = useState<{ name: Step; version: number; note?: string }>();
   const busy = step?.name === "Validating" || step?.name === "Activating";
+  const unsure = step?.name === "Not confirmed yet";
+  // The list keeps reloading, so a late or unseen success corrects the message.
+  const landed = !!step && !busy && installed(versions.data, step.version);
+  useEffect(() => {
+    if (landed) void refresh();
+  }, [landed]);
   const [code, change] = useState("C001"),
     [area, setArea] = useState("Nanded");
   const catalog = useCatalog();
@@ -172,40 +189,46 @@ export default function Policies() {
     if (!window.confirm(t("Recheck every open report under the next version?")))
       return;
     go({ name: "Validating", version });
-    const checked = (await versions.refetch()).data?.find(
-      (r) => r.generation === version,
-    );
-    if (checked?.status !== "available") {
+    const check = await versions.refetch();
+    const checked = check.data?.find((r) => r.generation === version);
+    // This try sent nothing, but an earlier one may still be unconfirmed.
+    if (check.isError || checked?.status !== "available") {
       go({
-        name: checked?.active ? "Activated" : "Failed",
+        name: checked?.active
+          ? "Activated"
+          : check.isError && unsure
+            ? "Not confirmed yet"
+            : "Failed",
         version,
-        note: checked?.error || undefined,
+        note: check.error?.message || checked?.error || undefined,
       });
       return;
     }
     go({ name: "Activating", version });
-    let note: string | undefined;
+    let failure: unknown;
     try {
       await api("admin/policy-updates", { version: "V" + version });
     } catch (e) {
-      note = e instanceof Error ? e.message : String(e);
+      failure = e;
     }
     // The answer can be lost after the commit, so the saved state decides.
-    const saved = (await versions.refetch()).data?.find(
-      (r) => r.generation === version,
-    );
-    const done = note ? !!saved?.active : true;
-    go({
-      name: done ? "Activated" : "Failed",
-      version,
-      note: done ? "" : note,
-    });
-    if (done)
-      await cache.invalidateQueries({
-        predicate: (q) => AFFECTED.test(String(q.queryKey[0])),
+    const saved = await versions.refetch();
+    if (!failure || installed(saved.data, version))
+      go({ name: "Activated", version });
+    else if (
+      failure instanceof Refused ||
+      (!unanswered(failure) && !saved.isError)
+    )
+      go({
+        name: "Failed",
+        version,
+        note: failure instanceof Error ? failure.message : String(failure),
       });
+    else go({ name: "Not confirmed yet", version });
   }
-  if (versions.error) return <ErrorState retry={versions.refetch} />;
+  // Keep the activation message on screen while the connection is down.
+  if (versions.error && !(versions.data && (busy || unsure)))
+    return <ErrorState retry={versions.refetch} />;
   if (!versions.data) return <Skeleton />;
   const p = policy.data;
   return (
@@ -226,12 +249,19 @@ export default function Policies() {
         )}
         {step && (
           <p role="status">
-            V{step.version} · {t(step.name)}
-            {step.note && <> · {t(step.note)}</>}
+            V{step.version} · {t(landed ? "Activated" : step.name)}
+            {step.note && !landed && <> · {t(step.note)}</>}
           </p>
         )}
-        {step?.name === "Failed" && (
+        {step?.name === "Failed" && !landed && (
           <p>{t("The previous policy is still active.")}</p>
+        )}
+        {unsure && !landed && (
+          <p>
+            {t(
+              "The connection was lost, so the update may already be saved. This page keeps checking. Activating again is safe.",
+            )}
+          </p>
         )}
       </section>
       {active && (

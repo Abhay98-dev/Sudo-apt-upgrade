@@ -88,6 +88,12 @@ export const memberWords: Record<string, [string, string]> = {
   Activating: ["सक्रिय हो रहा है", "सक्रिय होत आहे"],
   Failed: ["विफल", "अयशस्वी"],
   Activated: ["सक्रिय किया गया", "सक्रिय केले"],
+  "Not confirmed yet": ["अभी पुष्टि नहीं हुई", "अद्याप खात्री झालेली नाही"],
+  "The connection was lost, so the update may already be saved. This page keeps checking. Activating again is safe.":
+    [
+      "कनेक्शन टूट गया, इसलिए अपडेट शायद सहेजा जा चुका है। यह पेज जाँच करता रहता है। दोबारा सक्रिय करना सुरक्षित है।",
+      "कनेक्शन तुटले, त्यामुळे अपडेट कदाचित जतन झाले असेल. हे पेज तपासत राहते. पुन्हा सक्रिय करणे सुरक्षित आहे.",
+    ],
   services: ["सेवाएँ", "सेवा"],
   None: ["कोई नहीं", "काहीही नाही"],
   "The version files passed every check.": [
