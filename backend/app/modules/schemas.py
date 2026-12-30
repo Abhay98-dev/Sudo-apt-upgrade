@@ -122,3 +122,23 @@ class Detail(Receipt):
     attachments: list[dict]
     history: list[dict]
     audit: list[dict] | None = None
+
+
+class TaskDraft(Input):
+    title: str = Field(min_length=3, max_length=120)
+    department: str = Field(min_length=1, max_length=120)
+    note: str = Field(default="", max_length=500)
+    hours: int = Field(default=48, ge=1, le=720)
+    required: bool = True
+    needs: list[int] = Field(default_factory=list, max_length=11)
+    after: list[UUID] = Field(default_factory=list, max_length=11)
+
+
+class TaskPlan(Input):
+    tasks: list[TaskDraft] = Field(min_length=1, max_length=12)
+
+
+class TaskAction(Input):
+    action: Literal["start", "progress", "complete", "transfer", "reassign"]
+    note: str = Field(default="", max_length=500)
+    department: str | None = Field(None, max_length=120)

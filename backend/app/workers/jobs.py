@@ -86,7 +86,7 @@ def notify(s, e):
         """insert into notifications(org,uid,event,gid,message,simulated)
     select m.org,m.uid,:id,:g,:message,case when not g.restricted and not g.identity_hidden then cast(:preview as jsonb) end from organization_memberships m join grievances g on m.org=g.org and g.id=:g
     where m.org=:o and active and (m.uid=:recipient or m.role=:role)
-    and (g.citizen=m.uid or ((not g.restricted or m.restricted) and (m.role='reviewer' or g.officer=m.uid or (m.role='officer' and :message in ('FORMER_REOPENED','OVERDUE')))))
+    and (g.citizen=m.uid or ((not g.restricted or m.restricted) and (m.role='reviewer' or g.officer=m.uid or (m.role='officer' and :message in ('FORMER_REOPENED','TASK_ASSIGNED','TASK_READY','TASK_LOOP','OVERDUE')))))
     on conflict do nothing returning uid""",
         o=e["org"],
         id=e["id"],
