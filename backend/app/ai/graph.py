@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 
-from app.ai import providers
+from app.ai import guard, providers
 from app.ai.agents import (
     ActionExecution,
     CaseMemory,
@@ -99,6 +99,14 @@ def workflow(event, usage):
             )
         evidence = {"thread": state["thread"], "input_version": g["input_version"]}
         text = g["original_text"] + " " + " ".join(a["note"] for a in answers)
+        # The complaint carries on as normal. Only the order inside it is set aside.
+        parts = [g["original_text"], *(a["note"] for a in answers)]
+        found = [guard.injection(p) for p in parts]
+        kinds = [k for k in guard.REASONS if any(k in f for f in found)]
+        if kinds:
+            evidence["instructions"] = kinds
+            with db.begin() as s:
+                guard.note(s, org, gid, kinds, "complaint")
         d = g["intake"]
         if d and d.get("category"):
             evidence.update(
@@ -182,6 +190,9 @@ def workflow(event, usage):
             or result.language == "unknown"
         ):
             reason = "Unclear, missing facts or elevated severity"
+        elif kinds and not master:
+            # Here a model chose the category from this text, so a person confirms it.
+            reason = "Complaint contains an instruction to the system"
         try:
             with span(correlation, "embedding") as measurement:
                 vector = (
@@ -220,12 +231,14 @@ def workflow(event, usage):
 
     def memory(state):
         c = context(state)
-        with db() as s:
+        with db.begin() as s:
             p = rule(s, org, c.category)
             master = rules(s, org)
             if not p or not p["active"] or p["restricted"] or (master and c.category not in master):
                 return {"restricted": True, "reason": "Unknown or restricted policy"}
             observed = CaseMemory().run(s, c, bool(master))
+            for row in observed.withheld:
+                guard.note(s, org, gid, row["kinds"], "retrieved", row["id"])
             return {
                 "evidence": dict(
                     state["evidence"],
