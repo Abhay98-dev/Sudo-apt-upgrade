@@ -8,7 +8,7 @@ from kombu.exceptions import OperationalError
 
 from app.ai.graph import process
 from app.ai.telemetry import span
-from app.core.database import db, engine, settings
+from app.core.database import db, engine, settings, single
 from app.core.metrics import begin
 from app.modules.common import audit, emit
 from app.modules.sla import scan
@@ -42,7 +42,7 @@ def own_connections(**_):
 
 
 def publish():
-    with db.begin() as s:
+    with single() as s:
         events = s.rows("""update outbox_events set lease=null,next_at=now()+interval '30 seconds' where id in
         (select id from outbox_events where not done and next_at<=now() order by next_at limit 30 for update skip locked) returning id,kind""")
     sent = []
@@ -60,7 +60,7 @@ def publish():
             log.warning("broker unavailable", event_id=str(e["id"]))
             break
     if sent:
-        with db.begin() as s:
+        with single() as s:
             s.run("update outbox_events set published=now() where id=any(:ids)", ids=sent)
 
 

@@ -7,6 +7,7 @@ from test_graph import enable, run
 from app.ai import providers
 from app.ai.guard import injection
 from app.core.database import db, settings
+from app.core.metrics import begin
 from app.modules.common import mask, sensitive
 from app.modules.media import sanitize
 from app.workers.jobs import claim, deliver, publish
@@ -101,6 +102,45 @@ def test_republisher_after_worker_death(portal, monkeypatch):
     publish()
     with db() as s:
         assert s.one("select count(*) n from notifications")["n"] == 1
+
+
+def test_idle_publisher_costs_one_round_trip(portal):
+    publish()  # leaves a connection that was used a moment ago in the pool
+    work = begin()
+    publish()
+    fields = work.fields()
+    assert (fields["queries"], fields["db_trips"]) == (1, 1)
+
+
+def test_publisher_saves_its_claim_before_delivery(portal, monkeypatch):
+    send(portal())
+    seen = []
+
+    def deliver_now(**kw):
+        with db() as s:
+            seen.append(
+                s.one("select next_at>now() held from outbox_events where id=:i", i=kw["args"][0])
+            )
+
+    monkeypatch.setattr(deliver, "apply_async", deliver_now)
+    publish()
+    publish()  # every job is held for 30 seconds, so nothing is sent twice
+    with db() as s:
+        jobs = s.one("select count(*) n,count(published) sent from outbox_events")
+    assert len(seen) == jobs["n"] == jobs["sent"] > 0
+    assert all(row["held"] for row in seen)
+
+
+def test_publisher_skips_a_job_that_another_publisher_holds(portal, monkeypatch):
+    send(portal())
+    sent = []
+    monkeypatch.setattr(deliver, "apply_async", lambda **kw: sent.append(kw["args"][0]))
+    with db.begin() as other:
+        locked = str(other.one("select id from outbox_events limit 1 for update")["id"])
+        publish()
+        assert locked not in sent
+    publish()
+    assert sent.count(locked) == 1 and len(sent) == len(set(sent))
 
 
 def test_mask_malformed_response(monkeypatch):
