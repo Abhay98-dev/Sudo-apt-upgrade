@@ -104,14 +104,14 @@ def upload(
     check(row and row["size"] == len(content), "Upload unavailable", 404)
     s.rollback()
     if row["mime"].startswith("image"):
+        import structlog
+
         from app.modules.evidence_verify import extract_image_evidence
 
         try:
             # Ext 04: extract EXIF time/GPS, hashes, and sharpness BEFORE sanitize() strips EXIF.
             # Persisting staff-only metadata to DB columns waits for migration 008.
             _evidence = extract_image_evidence(content, expected_mime=row["mime"])
-            import structlog
-
             structlog.get_logger().info(
                 "image_evidence_extracted",
                 attachment_id=str(aid),
@@ -119,6 +119,8 @@ def upload(
             )
         except ValueError:
             raise HTTPException(422, "Invalid image") from None
+        except Exception as error:  # noqa: BLE001 - damaged photo details must not stop the upload
+            structlog.get_logger().warning("image_evidence_failed", error=type(error).__name__)
     data = sanitize(content, row["mime"])
     storage(
         "POST", f"evidence/{user.org}/{aid}", headers={"Content-Type": row["mime"]}, content=data
