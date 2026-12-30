@@ -1,3 +1,4 @@
+import { extensionWords } from "./extensionWords";
 import { memberWords } from "./memberWords";
 import { portalWords } from "./portalWords";
 import i18n from "i18next";
@@ -5,6 +6,7 @@ import { initReactI18next } from "react-i18next";
 const words: Record<string, [string, string]> = {
   ...portalWords,
   ...memberWords,
+  ...extensionWords,
   "Service needs review": ["सेवा की जाँच आवश्यक है", "सेवा तपासणे आवश्यक आहे"],
   "Choose a service above to help route your report. If you submit without one, a reviewer will need to ask for clarification and your details will stay hidden.":
     [
