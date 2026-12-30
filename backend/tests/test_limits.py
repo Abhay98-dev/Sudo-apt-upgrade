@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+
+import pytest
 from fastapi import HTTPException
 from test_cases import base, send
 
@@ -28,6 +31,17 @@ def test_separate_ai_limit_and_health(portal, monkeypatch):
     for route in ("/health", "/health/live", "/health/ready"):
         assert c.get(route).status_code == 200
     assert len(keys) == 3
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_request_limit_blocks_and_starts_fresh(portal, monkeypatch, run):
+    # Keep one minute, so the count cannot restart between the requests.
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: 60))
+    monkeypatch.setattr(main.settings, "ai_request_rpm", 2)
+    c = portal()
+    codes = [c.post("/api/v1/drafts", json={"allow_ai": True}).status_code for _ in range(3)]
+    assert 429 not in codes[:2]
+    assert codes[2] == 429
 
 
 def test_reference_lookup_is_scoped(portal):
