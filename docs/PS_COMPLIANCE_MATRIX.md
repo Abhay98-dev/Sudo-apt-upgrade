@@ -44,7 +44,7 @@ VERIFIED means a local check passed for the stated scope. IMPLEMENTED_UNVERIFIED
 | 6–9 Grouping and warning | test_link, test_different_assets, test_far_and_asset, test_workorder, test_recurrence. |
 | 10–11 Resolution and disputes | test_verified_information and test_reopen_and_feedback. |
 | 12–15 Resilience | test_faults, test_security, test_concurrent and broker integration. Simulated faults are narrower than real service termination. |
-| 16–18 Injection, stale decisions and unseen data | test_untrusted_instructions, test_policy_change_after_decision, test_new_catalog. The alternate dataset rewrites identifiers and names. Held-out natural language and malicious imported text still need evaluation. |
+| 16–18 Injection, stale decisions and unseen data | test_guard, test_untrusted_instructions, test_order_in_retrieved_case_is_withheld, test_policy_change_after_decision, test_new_catalog. The alternate dataset rewrites identifiers and names. Held-out natural language still needs evaluation. |
 
 ## Audit crosswalk to the original master prompt
 
@@ -76,7 +76,7 @@ Each status covers the specified scope. Optional ML modeling and cosmetic extras
 | 21 Officer UI | PARTIAL | Assignment, progress and resolution tested. Evidence references and work status implemented, no full AI narrative or end-to-end proof for every field. |
 | 21 Reviewer UI | PARTIAL | Browser approval and resume tested. Backend tests cover all four decisions. No browser coverage of every override. |
 | 21 Administrator UI | PARTIAL | Browser checked catalog policy controls, workload section and delivery history. The administrator API exposes 24-hour provider attempt and failure counts and accepts an operator-reviewed HTTPS share URL. There is no live provider probe or verified public trace. |
-| 22 Security | PARTIAL | Security and recovery suite passed. PII recognition and prompt injection filters are heuristic. No formal red-team or hosted audit. |
+| 22 Security | PARTIAL | Security and recovery suite passed. PII recognition and prompt injection filters are heuristic. Report text has no authority over permissions or status, whether or not a filter matches. No formal red-team or hosted audit. |
 | 23 Migration and schema | VERIFIED | Local upgrade through 006 and transaction-local grant test. Existing installations need orphan review before validating legacy receipts. |
 | 24 Scenarios 1–18 | PARTIAL | See scenario table above. Live Marathi microphone, independent held-out data and abrupt process termination remain unverified. |
 | 25 Performance | PARTIAL | Authenticated burst and paced tests with fixture AI. No production soak or capacity claim. |

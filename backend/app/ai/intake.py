@@ -7,7 +7,7 @@ from fastapi import APIRouter
 from langgraph.graph import END, START, StateGraph
 from pydantic import Field
 
-from app.ai import providers
+from app.ai import guard, providers
 from app.ai.classification import examples_for, rank, suggest
 from app.ai.telemetry import span
 from app.catalog import rules
@@ -36,6 +36,15 @@ class Turn(Input):
     draft_id: UUID | None = None
     version: int = 0
     affected: int | None = Field(None, gt=0, le=10000000)
+
+
+class Screening(Input):
+    """What the portal would like to keep on the citizen's device."""
+
+    text: str = Field(min_length=5, max_length=5000)
+    details: str = Field("", max_length=1000)
+    category: str | None = None
+    sensitive: bool = False
 
 
 class Draft(Input):
@@ -85,7 +94,13 @@ def clean(text):
 
     recognizer = PatternRecognizer(
         supported_entity="INDIAN_ID",
-        patterns=[Pattern("ID", r"(?i)\b(?:[a-z]{5}\d{4}[a-z]|\d{4}[- ]?\d{4}[- ]?\d{4})\b", 0.9)],
+        patterns=[
+            Pattern(
+                "ID",
+                r"(?i)\b(?:[a-z]{5}\d{4}[a-z]|(?<!GRV-)(?<!GRV-\d{4}-)\d{4}[- ]?\d{4}[- ]?\d{4})\b",
+                0.9,
+            )
+        ],
     )
     for r in sorted(recognizer.analyze(text, entities=["INDIAN_ID"]), key=lambda x: -x.start):
         text = text[: r.start] + "[private]" + text[r.end :]
@@ -134,6 +149,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
         )
         suggested = None
         flagged = False
+        similarity = 0
         method = "local" if strong else "manual"
         if org and master and not (state["private"] or suspected or turn.category or strong):
             candidate = suggest(clean(report.text), examples_for(org, master[k]["revision"]))
@@ -151,14 +167,13 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
             and not suspected
         )
         if allowed and org and cache is not None:
-            suggested = rank(
-                org, master[k]["revision"], clean(report.text)[:600], correlation, cache
-            )
-            if suggested:
+            hit = rank(org, master[k]["revision"], clean(report.text)[:600], correlation, cache)
+            if hit:
+                suggested, similarity = hit
                 method = "semantic"
         if allowed and not suggested:
             usage = []
-            with span(correlation or uuid4(), "draft.classification") as metadata:
+            with span(correlation or uuid4(), "draft.classification", usage) as metadata:
                 try:
                     answer = providers.analyze(
                         clean(report.text),
@@ -172,12 +187,6 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                         method = "provider"
                 except providers.Unavailable:
                     metadata["result"] = "manual"
-                if usage:
-                    metadata.update(
-                        provider=usage[-1].get("provider"),
-                        tokens=usage[-1].get("tokens"),
-                        attempt=len(usage),
-                    )
         cat = turn.category or (k if strong else suggested)
         conflict = bool(strong and turn.category and turn.category != k)
         m = master.get(cat, {})
@@ -237,7 +246,9 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                 language=state["language"],
                 category=cat,
                 taluka=area,
-                confidence=score if cat == k and strong else 0,
+                # A label or embedding match is measured. A provider or history guess is not,
+                # so it stays at 0 and a person checks it.
+                confidence=score if cat == k and strong else similarity,
                 sensitive=private,
                 identity_hidden=hidden,
                 missing=missing,
@@ -326,6 +337,20 @@ def draft(s: DB, user: User, turn: Turn):
     return {"id": i, "version": row["version"], "analysis": result}
 
 
+@router.post("/drafts/screen")
+def screen_draft(s: DB, user: User, body: Screening):
+    """Says whether a device may keep a report. Calls no AI service and stores nothing.
+
+    A report without a known service is registered with the identity hidden, so until
+    then nobody can say that it is safe to keep.
+    """
+    user.require("citizen")
+    report = Submit(text=body.text, sensitive=body.sensitive or sensitive(body.details))
+    result = intake(Turn(report=report, category=body.category), rules(s, user.org))
+    private = result.sensitive or result.identity_hidden
+    return {"private": private, "unsure": not private and not result.category}
+
+
 @router.post("/drafts/{i}/confirm", status_code=201)
 def confirm(s: DB, user: User, i: UUID, body: Confirmation):
     user.require("citizen")
@@ -338,7 +363,9 @@ def confirm(s: DB, user: User, i: UUID, body: Confirmation):
     check(r, "Unknown draft", 404)
     check(r["version"] == body.version, "Draft changed")
     if r["gid"]:
-        return cases.project(cases.get(s, user, r["gid"]), user)
+        g = cases.get(s, user, r["gid"])
+        note_orders(s, user, r)
+        return cases.project(g, user)
     read_master(s, user.org)
     d = r["analysis"]
     if d["category"]:
@@ -346,4 +373,13 @@ def confirm(s: DB, user: User, i: UUID, body: Confirmation):
             rules(s, user.org).get(d["category"], {}).get("revision") == d["revision"],
             "Master changed",
         )
-    return cases.submit(s, user, Submit.model_validate(r["body"]), str(i), draft=r)
+    g = cases.submit(s, user, Submit.model_validate(r["body"]), str(i), draft=r)
+    note_orders(s, user, dict(r, gid=g["id"]))
+    return g
+
+
+def note_orders(s, user, r):
+    """Logs an order found in the report. A retry of the confirmation adds nothing new."""
+    if kinds := guard.injection(r["body"]["text"]):
+        guard.note(s, user.org, r["gid"], kinds, "complaint")
+        s.commit()

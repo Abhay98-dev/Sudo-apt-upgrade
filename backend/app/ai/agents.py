@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, TypeAdapter, field_validator
 from typing_extensions import TypedDict
 
+from app.ai.guard import screen
 from app.ai.retrieval import search
 from app.core.config import settings
 from app.modules.common import audit, check, history
@@ -55,6 +56,7 @@ class Evidence(BaseModel):
     recommendation: str = ""
     candidates: list[dict] = Field(default_factory=list)
     decision: str = "separate"
+    withheld: list[dict] = Field(default_factory=list)
 
     @field_validator("history", "candidates")
     @classmethod
@@ -91,14 +93,14 @@ class CaseMemory:
         rows = s.rows(
             """select p.ref id,h.hours,h.source,h.outcome,p.data->>'department_id' department,
         coalesce(1-(e.embedding <=> cast(:v as vector)),0) similarity,
-        ts_rank(to_tsvector('simple',h.description),plainto_tsquery('simple',:q)) lexical
+        ts_rank(to_tsvector('simple',h.description),plainto_tsquery('simple',:q)) lexical,h.description
         from precedents p join catalogs using(org,revision) join historical_cases h on h.org=p.org and h.id=p.case_id
         left join historical_case_embeddings e on e.org=h.org and e.id=h.id and e.model=:m
         where p.org=:o and active and p.category=:c
         UNION ALL
         (select 'LOCAL-'||l.ref::text,l.hours,'CITIZEN_CONFIRMED'::text,l.outcome,m.dept,
         coalesce(1-(l.embedding <=> cast(:v as vector)),0),
-        ts_rank(to_tsvector('simple',l.description),plainto_tsquery('simple',:q))
+        ts_rank(to_tsvector('simple',l.description),plainto_tsquery('simple',:q)),l.description
         from learned_cases l join catalogs using(org,revision)
         join master m on m.org=l.org and m.revision=l.revision and m.code=l.category
         join grievances g on g.org=l.org and g.id=l.gid
@@ -117,11 +119,14 @@ class CaseMemory:
         history_rows = [
             dict(r) for r in rows if r["similarity"] >= settings.match_threshold or r["lexical"] > 0
         ]
+        history_rows, withheld = screen(history_rows, "description", "outcome")
+        for r in history_rows:
+            r.pop("description")
         tip = "No matching precedent"
         if history_rows:
             first = history_rows[0]
             tip = f"Check whether the approach in {first['id']} applies. Historical outcome only: {first['outcome']}"
-        return Evidence(history=history_rows, recommendation=tip)
+        return Evidence(history=history_rows, recommendation=tip, withheld=withheld)
 
 
 class DuplicateIntelligence:

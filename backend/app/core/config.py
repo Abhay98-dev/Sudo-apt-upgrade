@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     dispatch_allowed_hosts: list[str] = []
     dispatch_ca_file: str = ""
     category_threshold: float = Field(0.82, ge=0.5, le=1)
+    category_margin: float = Field(0.08, gt=0, le=1)
     crowd_threshold: int = Field(50, ge=1)
     duplicate_threshold: float = Field(0.85, ge=0.5, le=1)
     information_categories: list[str] = []

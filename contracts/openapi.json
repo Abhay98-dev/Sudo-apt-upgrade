@@ -920,6 +920,45 @@
         "title": "Route",
         "type": "object"
       },
+      "Screening": {
+        "additionalProperties": false,
+        "description": "What the portal would like to keep on the citizen's device.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "details": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Details",
+            "type": "string"
+          },
+          "sensitive": {
+            "default": false,
+            "title": "Sensitive",
+            "type": "boolean"
+          },
+          "text": {
+            "maxLength": 5000,
+            "minLength": 5,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Screening",
+        "type": "object"
+      },
       "Submit": {
         "additionalProperties": false,
         "properties": {
@@ -1549,6 +1588,48 @@
           }
         ],
         "summary": "Draft"
+      }
+    },
+    "/api/v1/drafts/screen": {
+      "post": {
+        "description": "Says whether a device may keep a report. Calls no AI service and stores nothing.\n\nA report without a known service is registered with the identity hidden, so until\nthen nobody can say that it is safe to keep.",
+        "operationId": "screen_draft_api_v1_drafts_screen_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Screening"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Screen Draft"
       }
     },
     "/api/v1/drafts/{i}/confirm": {

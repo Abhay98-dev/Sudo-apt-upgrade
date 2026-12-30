@@ -27,7 +27,14 @@ import {
   ClipboardCheck,
   LockKeyhole,
 } from "lucide-react";
-import { type Actor, type Notice, auth, cache, useData } from "./services/api";
+import {
+  type Actor,
+  type Notice,
+  auth,
+  cache,
+  Refused,
+  useData,
+} from "./services/api";
 import { Button } from "./components/ui/button";
 import City from "./components/City";
 const Intake = lazy(() => import("./pages/Intake"));
@@ -41,6 +48,7 @@ import "leaflet/dist/leaflet.css";
 import "./style.css";
 import "./portal.css";
 import { short } from "./services/format";
+import { forget } from "./services/pending";
 import { ErrorState, Skeleton } from "./components/Shared";
 
 function Brand() {
@@ -187,18 +195,23 @@ function Login() {
     </main>
   );
 }
-function Portal({ email }: { email?: string }) {
+function Portal({ uid, email }: { uid: string; email?: string }) {
   const location = useLocation();
   const user = useData<Actor>("me"),
     inbox = useData<Notice[]>("notifications", !!user.data);
   const { t } = useTranslation();
   const me = user.data;
   if (!me && !user.error) return <Skeleton />;
-  if (!me || user.error)
+  const leave = () => {
+    forget(uid);
+    void auth?.signOut();
+  };
+  // A lost connection must not close a page that holds an unsent report.
+  if (!me || user.error instanceof Refused)
     return (
       <div className="panel">
         <ErrorState retry={user.refetch} />
-        <Button onClick={() => auth?.signOut()}>{t("Sign out")}</Button>
+        <Button onClick={leave}>{t("Sign out")}</Button>
       </div>
     );
   const citizen = me.role === "citizen",
@@ -212,10 +225,7 @@ function Portal({ email }: { email?: string }) {
           <strong>{t(me.role)}</strong>
           <span>{email || (!citizen && short(me.uid))}</span>
         </div>
-        <button
-          className="flex gap-2 items-center"
-          onClick={() => auth?.signOut()}
-        >
+        <button className="flex gap-2 items-center" onClick={leave}>
           <LogOut size={17} />
           {t("Sign out")}
         </button>
@@ -280,7 +290,7 @@ function Portal({ email }: { email?: string }) {
               <Route path="/" element={<Queue me={me} />} />
               <Route path="/case/:id" element={<CaseView me={me} />} />
               <Route path="/notifications" element={<InboxPage />} />
-              {citizen && <Route path="/new" element={<Intake />} />}
+              {citizen && <Route path="/new" element={<Intake uid={uid} />} />}
               {citizen && <Route path="/chat" element={<Chat />} />}
               {me.role === "reviewer" && (
                 <Route path="/reviews" element={<Reviews />} />
@@ -318,7 +328,7 @@ function App() {
     return () => sub?.data.subscription.unsubscribe();
   }, []);
   return uid === undefined ? null : uid ? (
-    <Portal key={uid} email={email} />
+    <Portal key={uid} uid={uid} email={email} />
   ) : (
     <Login />
   );
