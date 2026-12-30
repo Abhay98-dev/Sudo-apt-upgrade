@@ -53,12 +53,10 @@ def test_reconstruct_public_url_respects_proxy_headers():
 
 
 def test_media_url_ssrf_and_redirect_guards():
-    assert (
-        wa.validate_media_url(
-            "https://api.twilio.com/2010-04-01/Accounts/AC1/Messages/MM1/Media/ME1",
-            require_twilio_host=True,
-        ).startswith("https://api.twilio.com/")
-    )
+    assert wa.validate_media_url(
+        "https://api.twilio.com/2010-04-01/Accounts/AC1/Messages/MM1/Media/ME1",
+        require_twilio_host=True,
+    ).startswith("https://api.twilio.com/")
     for bad in (
         "http://api.twilio.com/media",
         "https://evil.example.com/media",
@@ -218,4 +216,3 @@ def test_end_to_end_whatsapp_flow_and_privacy(master, monkeypatch):
     assert len(sent_messages) == 4
     assert sent_messages[-1][1] == "CivicAI: You have a private update on your case."
     assert tracking not in sent_messages[-1][1]
-
