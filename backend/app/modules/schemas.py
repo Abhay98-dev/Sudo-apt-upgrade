@@ -51,6 +51,7 @@ class Action(Input):
         "retry",
         "confirm_service",
         "feedback",
+        "proceed",
     ]
     note: str = Field(default="", max_length=1000)
     route: Route | None = None
@@ -113,6 +114,7 @@ class Receipt(Summary):
 class Detail(Receipt):
     human_intervention_required: bool = False
     deadlines: list[dict] = Field(default_factory=list)
+    silence: dict | None = None
     policy: dict | None = None
     service_correction: dict | None = None
     work: dict | None = None

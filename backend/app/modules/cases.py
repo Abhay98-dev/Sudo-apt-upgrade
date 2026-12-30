@@ -242,6 +242,9 @@ def detail(s, user, gid):
         i=gid,
     )
     data["history"] = history_page(s, user, g, 0)
+    from app.modules.silence import state
+
+    data["silence"] = state(s, g)
     if user.role != "citizen" and g["identity_hidden"]:
         data.update(location=None, attachments=[], audit=[])
         return data
@@ -347,12 +350,18 @@ def change(s, user, gid, body):
     check(not g["policy_pending"], "Complete the outstanding policy questions")
     st = g["status"]
     manual = "MANUAL_REQUIRED"
-    if a in ("assign", "clarify", "retry", "unlink"):
+    if a in ("assign", "clarify", "retry", "unlink", "proceed"):
         user.require("admin", "reviewer")
         if g["restricted"]:
             user.require("reviewer")
         if a == "unlink":
             unlink(s, g, u)
+        elif a == "proceed":
+            # Extension 05. A person may stop waiting for a silent citizen and route the
+            # case by hand. It needs a written reason and never closes anything.
+            check(st == "AWAITING_CLARIFICATION" and not g["officer"])
+            check(n, "Enter a reason", 422)
+            transition(s, g, "TRIAGE", manual, u, n)
         else:
             g = triage(s, g, u)
             check(g["status"] == "TRIAGE")

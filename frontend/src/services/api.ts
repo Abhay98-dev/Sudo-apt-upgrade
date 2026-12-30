@@ -43,6 +43,13 @@ export type Detail = Case & {
     created: string;
     intervention: boolean;
   }[];
+  silence?: {
+    kind: string;
+    since: string;
+    reminders: number;
+    limit: number;
+    flagged: boolean;
+  } | null;
   policy?: Policy;
   service_correction?: { code: string; title: string };
   work?: { rationale?: string; refs?: string[]; delivery?: string };

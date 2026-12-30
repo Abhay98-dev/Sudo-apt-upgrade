@@ -16,7 +16,8 @@
               "unlink",
               "retry",
               "confirm_service",
-              "feedback"
+              "feedback",
+              "proceed"
             ],
             "title": "Action",
             "type": "string"
@@ -468,6 +469,18 @@
               }
             ],
             "title": "Service Correction"
+          },
+          "silence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Silence"
           },
           "status": {
             "title": "Status",

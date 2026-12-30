@@ -11,6 +11,7 @@ from app.ai.telemetry import span
 from app.core.database import db, engine, settings
 from app.core.metrics import begin
 from app.modules.common import audit, emit
+from app.modules.silence import remind
 from app.modules.sla import scan
 
 log = structlog.get_logger()
@@ -29,10 +30,17 @@ app.conf.update(
             "task": "civic.scan",
             "schedule": settings.scan_seconds,
             "options": {"queue": "maintenance"},
-        }
+        },
+        # Extension 05. A demo with a short wait checks as often as the deadline scan.
+        "reminders": {
+            "task": "civic.remind",
+            "schedule": max(settings.scan_seconds, min(settings.reminder_seconds // 4, 900)),
+            "options": {"queue": "maintenance"},
+        },
     },
 )
 app.task(name="civic.scan")(scan)
+app.task(name="civic.remind")(remind)
 
 
 @worker_process_init.connect

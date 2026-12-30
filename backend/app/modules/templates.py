@@ -46,6 +46,22 @@ TEXT = {
         "वरिष्ठ अधिकारी देरी की जाँच करें।",
         "वरिष्ठ अधिकाऱ्यांनी विलंब तपासावा.",
     ),
+    # Extension 05. Sent while a citizen has not answered. The case does not move.
+    "REPLY_REMINDER": (
+        "Reminder: we are still waiting for your answer. Your report stays open.",
+        "अनुस्मारक: हमें अभी भी आपके उत्तर की प्रतीक्षा है। आपकी शिकायत खुली रहेगी।",
+        "स्मरणपत्र: आम्ही अजूनही तुमच्या उत्तराची वाट पाहत आहोत. तुमची तक्रार खुली राहील.",
+    ),
+    "CONFIRM_REMINDER": (
+        "Reminder: please confirm or dispute the resolution. Your report stays open until you do.",
+        "अनुस्मारक: कृपया समाधान की पुष्टि करें या आपत्ति दर्ज करें। तब तक आपकी शिकायत खुली रहेगी।",
+        "स्मरणपत्र: कृपया निराकरणाची पुष्टी करा किंवा हरकत नोंदवा. तोपर्यंत तुमची तक्रार खुली राहील.",
+    ),
+    "SILENT_CITIZEN": (
+        "A citizen has not replied. Please review this case.",
+        "नागरिक ने उत्तर नहीं दिया है। कृपया इस मामले की समीक्षा करें।",
+        "नागरिकाने उत्तर दिलेले नाही. कृपया या प्रकरणाचा आढावा घ्या.",
+    ),
 }
 TEXT["RESOLUTION_PROPOSED"] = TEXT["RESOLVED"]
 TEXT["REVIEW"] = TEXT["UNDER_REVIEW"]
