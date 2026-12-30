@@ -26,6 +26,7 @@ import {
   MessageCircle,
   ClipboardCheck,
   LockKeyhole,
+  ListChecks,
 } from "lucide-react";
 import {
   type Actor,
@@ -40,6 +41,7 @@ import City from "./components/City";
 const Intake = lazy(() => import("./pages/Intake"));
 const Chat = lazy(() => import("./pages/Chat"));
 import { Queue, CaseView, InboxPage, Reviews } from "./pages/Cases";
+import { MyTasks } from "./components/Tasks";
 const Admin = lazy(() => import("./pages/Admin"));
 const Policies = lazy(() => import("./pages/Policies"));
 import "./i18n";
@@ -255,6 +257,12 @@ function Portal({ uid, email }: { uid: string; email?: string }) {
               </NavLink>
             </>
           )}
+          {!citizen && (
+            <NavLink to="/tasks">
+              <ListChecks />
+              {t("My tasks")}
+            </NavLink>
+          )}
           {me.role === "reviewer" && (
             <NavLink to="/reviews">
               <ClipboardCheck />
@@ -292,6 +300,7 @@ function Portal({ uid, email }: { uid: string; email?: string }) {
               <Route path="/notifications" element={<InboxPage />} />
               {citizen && <Route path="/new" element={<Intake uid={uid} />} />}
               {citizen && <Route path="/chat" element={<Chat />} />}
+              {!citizen && <Route path="/tasks" element={<MyTasks />} />}
               {me.role === "reviewer" && (
                 <Route path="/reviews" element={<Reviews />} />
               )}

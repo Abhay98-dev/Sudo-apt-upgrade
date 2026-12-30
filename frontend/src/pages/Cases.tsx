@@ -1,5 +1,6 @@
 import { DeadlineHistory } from "../components/DeadlineHistory";
 import { Silence } from "../components/Silence";
+import { Tasks } from "../components/Tasks";
 import { PolicyDetails } from "../components/PolicyDetails";
 import { Timeline, Technical, ReportBody } from "../components/CaseParts";
 import {
@@ -574,7 +575,11 @@ export function InboxPage() {
                 try {
                   await api("notifications/" + n.event + "/read", {});
                   cache.invalidateQueries();
-                  if (!n.gid) return;
+                  if (!n.gid) {
+                    // A task notice for someone who cannot open the report itself.
+                    if (n.message.startsWith("TASK_")) navigate("/tasks");
+                    return;
+                  }
                   navigate("/case/" + n.gid, {
                     state: { fromPortal: true, inbox: true },
                   });
@@ -1089,6 +1094,7 @@ export function CaseView({ me }: { me: Actor }) {
           <PolicyDetails key={g.version} g={g} citizen={citizen} />
           <DeadlineHistory g={g} />
           <Silence g={g} />
+          <Tasks g={g} />
           <Timeline history={g.history} />
           {!citizen && <Technical g={g} review={review} />}
         </div>

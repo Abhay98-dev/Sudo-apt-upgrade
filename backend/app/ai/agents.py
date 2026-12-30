@@ -336,6 +336,10 @@ class ActionExecution:
             or g["category"] not in settings.information_categories
         ):
             return False
+        from app.modules.task_gate import has_open_required_tasks
+
+        if has_open_required_tasks(s, o, i):
+            return False
         # Read the trusted answer in the mutation snapshot. The runtime role has SELECT only.
         updated = s.one(
             """update grievances g set status='RESOLVED',resolved=now(),version=g.version+1
