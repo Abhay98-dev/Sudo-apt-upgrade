@@ -156,6 +156,8 @@ export type Review = {
   };
 };
 class Unavailable extends Error {}
+// The service answered and said no. Any other failure leaves the outcome unknown.
+export class Refused extends Error {}
 
 export async function api<T>(
   path: string,
@@ -186,7 +188,12 @@ export async function api<T>(
   const json = await res.json();
   if (res.status === 503)
     throw new Unavailable(json.error?.message || "Service unavailable");
-  if (!res.ok) throw Error(json.error?.message || "Request failed");
+  if (!res.ok) {
+    const unknown = [401, 408, 429].includes(res.status) || res.status > 499;
+    throw new (unknown ? Error : Refused)(
+      json.error?.message || "Request failed",
+    );
+  }
   return json;
 }
 export function useData<T>(path: string, enabled = true) {

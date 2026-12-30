@@ -38,6 +38,15 @@ class Turn(Input):
     affected: int | None = Field(None, gt=0, le=10000000)
 
 
+class Screening(Input):
+    """What the portal would like to keep on the citizen's device."""
+
+    text: str = Field(min_length=5, max_length=5000)
+    details: str = Field("", max_length=1000)
+    category: str | None = None
+    sensitive: bool = False
+
+
 class Draft(Input):
     language: str
     category: str | None
@@ -332,6 +341,20 @@ def draft(s: DB, user: User, turn: Turn):
     check(row, "Stale draft")
     s.commit()
     return {"id": i, "version": row["version"], "analysis": result}
+
+
+@router.post("/drafts/screen")
+def screen_draft(s: DB, user: User, body: Screening):
+    """Says whether a device may keep a report. Calls no AI service and stores nothing.
+
+    A report without a known service is registered with the identity hidden, so until
+    then nobody can say that it is safe to keep.
+    """
+    user.require("citizen")
+    report = Submit(text=body.text, sensitive=body.sensitive or sensitive(body.details))
+    result = intake(Turn(report=report, category=body.category), rules(s, user.org))
+    private = result.sensitive or result.identity_hidden
+    return {"private": private, "unsure": not private and not result.category}
 
 
 @router.post("/drafts/{i}/confirm", status_code=201)
