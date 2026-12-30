@@ -1,6 +1,11 @@
 """Fixed notification copy. Never interpolate user-supplied data into simulated channels."""
 
 TEXT = {
+    "FORMER_REOPENED": (
+        "A report you previously handled was reopened.",
+        "आपकी पिछली शिकायत फिर खुली है।",
+        "तुम्ही हाताळलेली तक्रार पुन्हा उघडली आहे.",
+    ),
     "SUBMITTED": ("Report registered.", "शिकायत दर्ज हुई।", "तक्रार नोंदली."),
     "TRIAGE": ("Routing is being checked.", "विभाग की जाँच जारी है।", "विभागाची तपासणी सुरू आहे."),
     "ASSIGNED": (

@@ -143,7 +143,16 @@ def submit(s, user, body, key, draft=None):
             check(body.transcript_confirmed, "Confirm the transcript", 422)
     s.run("insert into idempotency_keys values(:o,:u,:key,:h,:i)", o=o, u=u, key=key, h=h, i=i)
     history(s, g, u)
-    if settings.ai_enabled:
+    if analysis.get("category"):
+        from app.catalog import rules
+        from app.modules.live_policy import bind
+
+        m = rules(s, o)[analysis["category"]]
+        if m:
+            fields = {f["field_id"] for f in m.get("questions", [])}
+            check(body.policy_answers.keys() <= fields, "Unexpected policy answer", 422)
+            g = bind(s, g, m, body.policy_answers)
+    if settings.ai_enabled and not g["policy_pending"]:
         emit(s, o, i, "analyze", version=1)
     s.commit()
     return project(g, user)
@@ -211,6 +220,27 @@ def detail(s, user, gid):
     if user.role == "citizen" and (suggestion := service_correction(s, g)):
         analysis, title = suggestion
         data["service_correction"] = {"code": analysis.category, "title": title}
+    from app.catalog import rules
+    from app.modules.live_policy import public_policy
+    from app.modules.policy import for_case
+
+    if g["category"]:
+        m = rules(s, user.org).get(g["category"])
+        if m and m["version"] == g["policy_version"]:
+            data["policy"] = public_policy(for_case(m, g))
+            if user.role == "citizen" and m.get("evidence_mode") == "before_after":
+                from app.modules.live_policy import needs_photo
+
+                data["policy"]["needs_photo"] = needs_photo(s, g)
+            if user.role != "citizen" and not g["identity_hidden"]:
+                data["policy"]["answers"] = g["policy_answers"]
+    data["human_intervention_required"] = g["human_intervention_required"]
+    data["deadlines"] = s.rows(
+        """select reason,prior_level,level,prior_due,due,created,intervention
+        from deadline_history where org=:o and gid=:i order by created""",
+        o=user.org,
+        i=gid,
+    )
     data["history"] = history_page(s, user, g, 0)
     if user.role != "citizen" and g["identity_hidden"]:
         data.update(location=None, attachments=[], audit=[])
@@ -286,6 +316,7 @@ def change(s, user, gid, body):
     from app.modules.common import check_member
 
     check_member(s, user)
+    read_master(s, user.org)
     from app.modules.routing import assign, progress, unlink
 
     if body.action == "confirm_service":
@@ -313,6 +344,7 @@ def change(s, user, gid, body):
     o, u = user.org, user.uid
     a, n = body.action, body.note
     check(g["version"] == body.version, "Refresh this case")
+    check(not g["policy_pending"], "Complete the outstanding policy questions")
     st = g["status"]
     manual = "MANUAL_REQUIRED"
     if a in ("assign", "clarify", "retry", "unlink"):
@@ -366,12 +398,21 @@ def change(s, user, gid, body):
                 category=updated.category,
                 revision=updated.revision,
             )
-            g = transition(s, g, "TRIAGE", "QUEUED", u)
-            emit(s, o, gid, "analyze", version=g["version"])
+            from app.catalog import rules
+            from app.modules.live_policy import bind
+
+            g = bind(s, get(s, user, gid), rules(s, o)[updated.category], {})
+            if not g["policy_pending"]:
+                g = transition(s, g, "TRIAGE", "QUEUED", u)
+                emit(s, o, gid, "analyze", version=g["version"])
         elif a == "reply":
             check(st == "AWAITING_CLARIFICATION" and n)
+            if g["officer"]:
+                from app.modules.live_policy import detach
+
+                detach(s, g)
             s.run(
-                "update grievances set input_version=input_version+1,restricted=restricted or :r,identity_hidden=identity_hidden or :r where org=:o and id=:i",
+                "update grievances set officer=null,incident=null,input_version=input_version+1,restricted=restricted or :r,identity_hidden=identity_hidden or :r where org=:o and id=:i",
                 r=sensitive(n),
                 o=o,
                 i=gid,
@@ -391,18 +432,16 @@ def change(s, user, gid, body):
             )
             audit(s, o, gid, "feedback", u)
         elif a == "close":
+            from app.modules.task_gate import has_open_required_tasks
+
             check(st == "RESOLVED")
+            check(not has_open_required_tasks(s, o, gid), "Required tasks are still open")
             g = transition(s, g, "CLOSED", "SUCCEEDED", u)
         else:
             check(a == "reopen" and st in ("RESOLVED", "CLOSED") and n)
-            s.run(
-                """update grievances set input_version=input_version+1,incident=null,officer=null,due=null,level=0,resolved=null,estimate=null,restricted=restricted or :r, identity_hidden=identity_hidden or :r where org=:o and id=:i""",
-                o=o,
-                i=gid,
-                r=sensitive(n),
-            )
-            g = transition(s, g, "REOPENED", manual, u, n)
-            emit(s, o, gid, "notify", role="reviewer", message="REOPENED")
+            from app.modules.ladder import advance
+
+            g = advance(s, g, dispute=n, actor=u)
     if a in ("close", "reopen") or (a == "feedback" and st == "CLOSED"):
         from app.ai.learning import reconcile
 

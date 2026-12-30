@@ -12,10 +12,10 @@ router = APIRouter(prefix="/api/v1")
 @router.get("/notifications")
 def inbox(s: DB, user: User, offset: int = Query(0, ge=0)):
     return s.rows(
-        """select event,gid,message,case when not g.restricted then simulated end simulated,seen,n.created,count(*) filter(where not seen) over() unread
+        """select event,case when message='FORMER_REOPENED' then null else gid end gid,message,case when not g.restricted then simulated end simulated,seen,n.created,count(*) filter(where not seen) over() unread
      from notifications n join grievances g on n.org=g.org and n.gid=g.id
      where n.org=:o and n.uid=:u and ((:citizen and g.citizen=:u) or
-       ((not g.restricted or :allowed) and (:reviewer or (:officer and g.officer=:u))))
+       ((not g.restricted or :allowed) and (:reviewer or (:officer and (g.officer=:u or message='FORMER_REOPENED')))))
      order by n.created desc limit 25 offset :n""",
         o=user.org,
         u=user.uid,
@@ -103,7 +103,7 @@ def analytics(s: DB, user: User, category: str = ""):
             """with staff as (
         select department,sum(capacity) filter(where available) capacity from officer_profiles
         join organization_memberships using(org,uid) where org=:o and active and role='officer' and not restricted group by department)
-        select p.department, count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as reports,
+        select coalesce(g.effective_department,p.department) department, count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as reports,
         count(distinct coalesce(g.incident,g.id)) filter(where g.status in ('ASSIGNED','IN_PROGRESS')) as jobs,
         count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS') and g.due<now()) as overdue,
         count(*) filter(where g.status in ('ASSIGNED','IN_PROGRESS') and g.estimate->>'risk'='high') as high_risk,
@@ -111,8 +111,8 @@ def analytics(s: DB, user: User, category: str = ""):
         round(100*avg((g.resolved>g.due)::int) filter(where g.resolved is not null and g.due is not null),1) as breach_percent,
         coalesce(max(staff.capacity),0) as capacity
         from grievances g join policy_rules p on g.org=p.org and g.category=p.category and g.policy_version=p.version
-        left join staff on staff.department=p.department where g.org=:o and not g.restricted and (:c='' or g.category=:c)
-        group by p.department order by overdue desc,jobs desc limit 100""",
+        left join staff on staff.department=coalesce(g.effective_department,p.department) where g.org=:o and not g.restricted and (:c='' or g.category=:c)
+        group by coalesce(g.effective_department,p.department) order by overdue desc,jobs desc limit 100""",
             o=user.org,
             c=category,
         ),

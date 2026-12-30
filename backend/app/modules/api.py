@@ -35,12 +35,19 @@ def register(
 
 @router.get("/grievances/me", response_model=list[Summary])
 @router.get("/officers/assignments", response_model=list[Summary])
-def queue(s: DB, user: User, status: str = "", offset: int = Query(0, ge=0, le=100000)):
+def queue(
+    s: DB,
+    user: User,
+    status: str = "",
+    tracking: str = Query("", max_length=80),
+    offset: int = Query(0, ge=0, le=100000),
+):
     return s.rows(
-        """select id, tracking_id,status,processing_status,created,category,priority,level,due,restricted from grievances where org=:o and (:st='' or status=:st) and """
+        """select id, tracking_id,status,processing_status,created,category,priority,level,due,restricted from grievances where org=:o and (:st='' or status=:st) and (:tracking='' or tracking_id=:tracking) and """
         + cases.scope(user)
         + " order by created desc limit 25 offset :n",
         st=status,
+        tracking=tracking.strip().upper(),
         n=offset,
         **cases.params(user),
     )
@@ -102,7 +109,7 @@ def incident(s: DB, user: User, iid: UUID):
 
 
 @router.get("/departments")
-def registry_data(s: DB, user: User):
+def registry_data(s: DB, user: User, gid: UUID | None = None):
     user.require("admin", "reviewer")
     from app.catalog import rules
 
@@ -127,6 +134,17 @@ def registry_data(s: DB, user: User):
             for p in result["policies"]
             if p["category"] in master
         ]
+    if gid and master:
+        g = cases.get(s, user, gid)
+        from app.modules.policy import for_case
+
+        for p in result["policies"]:
+            live = for_case(master[p["category"]], g)
+            p.update(
+                department=live["department"],
+                hours=live["sla_days"] * 24,
+                review=live["require_review"],
+            )
     return result
 
 

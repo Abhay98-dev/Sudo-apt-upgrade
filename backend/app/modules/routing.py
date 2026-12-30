@@ -4,7 +4,7 @@ from app.core.config import settings
 from app.modules.cases import transition
 from app.modules.common import audit, check, lock, read_master
 from app.modules.priority import LEVELS, floor
-from app.modules.registry import rule
+from app.modules.registry import effective
 from app.modules.sla import estimate
 
 
@@ -60,19 +60,23 @@ def linkable(matches, asset, radius):
     )
 
 
-def officer_load(s, o, route, p, restricted):
+def officer_load(s, o, route, p, restricted, level=0, *, any_level=False):
     """Check the current roster before queuing a decision and again at execution."""
     officer = s.one(
         """select p.* from officer_profiles p join organization_memberships m using(org,uid)
-    where org=:o and uid=:u and m.active and role='officer' and department=:d and (not :r or m.restricted) for update of p""",
+    where org=:o and uid=:u and m.active and role='officer' and (:any_level or tier=:level)
+    and department=:d and (not :r or m.restricted) for update of p""",
         o=o,
         u=route.officer,
         d=p["department"],
         r=restricted,
+        level=level,
+        any_level=any_level,
     )
     check(
         officer and officer["available"],
-        "Officer ineligible. Select an available officer in this department with the required clearance, then use Modify.",
+        "Officer ineligible. Check department, availability and clearance."
+        + ("" if any_level else f" This route requires officer level {level}."),
     )
     if not route.incident:
         count = s.one(
@@ -99,6 +103,8 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
     s.run("select pg_advisory_xact_lock_shared(hashtextextended(:key,0))", key=f"roles:{o}")
     read_master(s, o)
     catalog = rules(s, o)
+    deadline = None
+    check(not g["policy_pending"], "Missing policy details")
     if catalog:
         m = catalog.get(route.category)
         check(m and m["version"] == route.policy_version, "Master changed")
@@ -109,6 +115,17 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
             or (actor and actor.role == "reviewer"),
             "Reviewer required",
         )
+        from app.modules.policy import for_case
+
+        live = for_case(m, g)
+        if live["missing"] and actor and actor.role == "reviewer":
+            from app.modules.live_policy import bind
+
+            check(not live["protected"] or actor.restricted, "Restricted reviewer required", 403)
+            bind(s, g, m, g["policy_answers"])
+            return
+        check(not live["missing"], "Missing policy details")
+        deadline = live["due"]
         if m["identity_hiding"] or m["sensitive"]:
             check(
                 actor and actor.role == "reviewer" and actor.restricted,
@@ -160,7 +177,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
                 "Historical support changed",
             )
     lock(s, f"{o}:{route.category}")
-    p = rule(s, o, route.category, True)
+    p = effective(s, o, route.category, g, True)
     check(
         p and p["enabled"] and p["active"] and p["version"] == route.policy_version,
         "Policy changed",
@@ -225,7 +242,15 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
             and shared["policy_version"] == p["version"],
             "Choose the active incident officer",
         )
-    load = officer_load(s, o, route, p, g["restricted"])
+    load = officer_load(
+        s,
+        o,
+        route,
+        p,
+        g["restricted"],
+        g["level"],
+        any_level=actor is not None and actor.role == "reviewer",
+    )
     if not shared:
         if p["radius"] and not g["restricted"]:
             point = s.one("select point from grievance_locations where org=:o and gid=:i", o=o, i=i)
@@ -274,12 +299,23 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
             k=inc,
             u=route.officer,
         )
+    if g["level"]:
+        check(actor and actor.role == "reviewer", "Escalations require a reviewer")
+        from datetime import timedelta
+
+        from app.modules.ladder import now
+
+        hours = live["escalation_hours"] if catalog else [24, 12]
+        if g["human_intervention_required"] and (not g["due"] or g["due"] <= now(s)):
+            deadline = now(s) + timedelta(hours=hours[g["level"] - 1])
+        else:
+            deadline = g["due"]
     forecast = (
         shared["estimate"] if shared else estimate(s, o, route.category, route.priority, load)
     )
     s.run(
         """update grievances set incident=:k,officer=:u,category=:c,priority=:p,policy_version=:v,estimate=cast(:forecast as jsonb),
-    scanned=null,due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
+    human_intervention_required=false,effective_department=:dept,scanned=null,due=coalesce(cast(:due as timestamptz),now()+make_interval(hours=>r.hours))
     from sla_rules r where grievances.org=:o and grievances.id=:i and r.org=:o and r.category=:c and r.priority=:p and r.version=:v""",
         o=o,
         i=i,
@@ -289,7 +325,8 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
         p=shared["priority"] if shared else route.priority,
         v=p["version"],
         forecast=json.dumps(forecast),
-        due=shared["due"] if shared else None,
+        dept=p["department"],
+        due=deadline or (shared["due"] if shared else None),
     )
     audit(
         s,
@@ -317,10 +354,27 @@ def progress(s, g, actor, body):
     o, i, k = g["org"], g["id"], g["incident"]
     if resolving:
         check(body.note, "Resolution evidence required", 422)
+        from app.catalog import rules
+
+        m = rules(s, o).get(g["category"])
+        paired = m and m.get("evidence_mode") == "before_after"
+        if paired:
+            check(
+                body.evidence
+                and s.one(
+                    """select 1 from attachments where org=:o and gid=:i and owner_id=:u
+            and verified and mime like 'image/%'""",
+                    o=o,
+                    i=i,
+                    u=g["citizen"],
+                ),
+                "Before and after photos required",
+                422,
+            )
         if body.evidence:
             check(
                 s.one(
-                    """update attachments set gid=:i where org=:o and owner_id=:u and id=:a and verified and gid is null returning id""",
+                    """update attachments set gid=:i where org=:o and owner_id=:u and id=:a and verified and gid is null and mime like 'image/%' returning id""",
                     o=o,
                     i=i,
                     u=actor.uid,

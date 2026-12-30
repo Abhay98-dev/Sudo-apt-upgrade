@@ -1,3 +1,4 @@
+import type { Policy } from "../components/PolicyDetails";
 import { createClient } from "@supabase/supabase-js";
 import { QueryClient, useQuery } from "@tanstack/react-query";
 export const cache = new QueryClient({
@@ -32,6 +33,17 @@ export type Case = {
   due: string | null;
 };
 export type Detail = Case & {
+  human_intervention_required: boolean;
+  deadlines: {
+    reason: string;
+    prior_level: number;
+    level: number;
+    prior_due: string | null;
+    due: string | null;
+    created: string;
+    intervention: boolean;
+  }[];
+  policy?: Policy;
   service_correction?: { code: string; title: string };
   work?: { rationale?: string; refs?: string[]; delivery?: string };
   extracted?: {
@@ -90,6 +102,7 @@ export type Registry = {
     radius: number;
   }[];
   officers: {
+    tier?: number;
     department: string;
     uid: string;
     workload: number;

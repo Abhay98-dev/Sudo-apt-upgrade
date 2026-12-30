@@ -1,10 +1,8 @@
 """Validate complete CSV snapshots before opening a write transaction."""
 
 import argparse
-import csv
 import hashlib
 import json
-import re
 from datetime import date
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
@@ -18,64 +16,24 @@ ROOT = Path(__file__).resolve().parents[2] / "datasets/official"
 
 
 def read(root=ROOT):
-    def table(name, key, required, flags):
-        data = {}
-        with (root / (name + ".csv")).open(encoding="utf-8-sig", newline="") as f:
-            for n, row in enumerate(csv.DictReader(f), 2):
-                try:
-                    if None in row or any(not row[k].strip() for k in [key, *required.split()]):
-                        raise ValueError()
-                    if not re.fullmatch("[a-zA-Z0-9_-]{1,60}", row[key]) or row[key] in data:
-                        raise ValueError()
-                    for flag in flags.split():
-                        row[flag] = {"true": True, "false": False, "0": False, "1": True}[
-                            row[flag].strip().lower()
-                        ]
-                    if "sla_days" in row:
-                        row["sla_days"] = int(row["sla_days"])
-                        if not 1 <= row["sla_days"] <= 365:
-                            raise ValueError()
-                    data[row[key]] = row
-                except (KeyError, ValueError, AttributeError) as err:
-                    raise ValueError(f"{name} invalid row {n}") from err
-        if not data:
-            raise ValueError(f"empty {name}")
-        return data
+    from app.modules.policy import read_policy, table
 
-    departments = table(
-        "department_directory",
-        "department_id",
-        "department_name service_scope jurisdiction_mapping mock_webhook_id contact_channel",
-        "is_real_contact",
-    )
-    master = table(
-        "grievance_category_master",
-        "category_id",
-        "category subcategory responsible_department_id responsible_department default_assignee default_priority sla_days policy_note",
-        "sensitive identity_hiding auto_resolution_allowed",
-    )
+    root = Path(root)
+    generation = {"V2": 2, "V3": 3, "V4": 4}.get(root.name, 1)
+    departments, master = read_policy(root, generation)
+    # Updates carry no new historical observations. V1 owns their original references.
+    if generation > 1:
+        rev = hashlib.sha256(
+            json.dumps([generation, departments, master], sort_keys=True).encode()
+        ).hexdigest()
+        return rev, departments, master, {}
     history = table(
+        root,
         "mock_grievance_history",
         "grievance_id",
         "complaint_text category_id department_id submission_date status broad_location_taluka data_origin sla_days",
         "sensitive identity_hiding ai_auto_closed",
     )
-    for d in departments.values():
-        if d["is_real_contact"]:
-            raise ValueError("Only mock departments allowed")
-        d["talukas"] = [
-            t.strip() for t in d["jurisdiction_mapping"].split(":")[-1].split(";") if t.strip()
-        ]
-    if any(not d["talukas"] for d in departments.values()):
-        raise ValueError("Missing jurisdiction")
-    for k, m in master.items():
-        if (
-            departments.get(m["responsible_department_id"], {}).get("department_name")
-            != m["responsible_department"]
-            or m["default_priority"] not in ("LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL")
-            or ((m["sensitive"] or m["identity_hiding"]) and m["auto_resolution_allowed"])
-        ):
-            raise ValueError(f"Invalid policy {k}")
     for k, h in history.items():
         if (
             h["category_id"] not in master
@@ -98,7 +56,7 @@ def read(root=ROOT):
 
 
 def current(s, o):
-    return s.one("select revision from catalogs where org=:o and active", o=o)
+    return s.one("select revision,generation from catalogs where org=:o and active", o=o)
 
 
 def rules(s, o):
@@ -120,15 +78,31 @@ def rules(s, o):
 def install(s, o, snapshot):
     rev, depts, cats, history = snapshot
     lock(s, f"master:{o}")
-    if s.one("select 1 from catalogs where org=:o and revision=:v", o=o, v=rev):
+    generation = next(iter(cats.values())).get("generation", 1)
+    previous = current(s, o)
+    if previous and previous["revision"] == rev:
         return False
+    prior = previous["generation"] if previous else 0
+    if generation != prior + 1 and not (generation == prior == 1):
+        raise ValueError(f"Expected V{prior + 1}, received V{generation}")
+    if generation > 1 and not set(rules(s, o)) <= set(cats):
+        raise ValueError("Snapshot drops existing categories")
+    if s.one("select 1 from catalogs where org=:o and revision=:v", o=o, v=rev):
+        raise ValueError("Cannot reactivate a retired snapshot")
     s.run(
         "insert into organizations values(:o,'HackFusion synthetic district') on conflict do nothing",
         o=o,
     )
     s.run("update catalogs set active=false where org=:o", o=o)
-    s.run("insert into catalogs(org,revision) values(:o,:v)", o=o, v=rev)
+    s.run(
+        "insert into catalogs(org,revision,generation) values(:o,:v,:n)", o=o, v=rev, n=generation
+    )
     for k, d in depts.items():
+        s.run(
+            "insert into departments(org,name) values(:o,:d) on conflict do nothing",
+            o=o,
+            d=d["department_name"],
+        )
         s.run(
             "insert into directory values(:o,:v,:k,cast(:d as jsonb))",
             o=o,
@@ -145,7 +119,7 @@ def install(s, o, snapshot):
                 category=k,
                 department=m["responsible_department"],
                 hours=m["sla_days"] * 24,
-                review=protected,
+                review=protected or not m["auto_resolution_allowed"],
                 restricted=protected,
                 radius=0 if protected else settings.search_radius,
             ),
@@ -160,6 +134,22 @@ def install(s, o, snapshot):
             version=version,
             d=json.dumps(m),
         )
+    if generation > 1:
+        # Preserve the original reference and department. Never re-ingest or re-embed V1.
+        s.run(
+            """insert into precedents(org,revision,ref,category,data,case_id)
+            select p.org,:rev,p.ref,p.category,p.data,
+                case when (m.data->>'sensitive')::boolean or (m.data->>'identity_hiding')::boolean
+                then null else p.case_id end
+            from precedents p join master m on m.org=p.org and m.code=p.category and m.revision=:rev
+            where p.org=:o and p.revision=:prev""",
+            o=o,
+            rev=rev,
+            prev=previous["revision"],
+        )
+        from app.modules.live_policy import refresh
+
+        refresh(s, o, rules(s, o))
     for k, h in history.items():
         c = h["category_id"]
         private = any(x["sensitive"] or x["identity_hiding"] for x in [cats[c], h]) or sensitive(

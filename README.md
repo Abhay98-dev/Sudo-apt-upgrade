@@ -1,5 +1,7 @@
 # CivicAI
 
+See the [Member A guide](docs/MEMBER_A.md) for live policy V2–V4, escalation, chat, migration order and demo commands.
+
 **New to the team?** Read the [CivicAI team guide](TEAM_GUIDE.md) for the project idea, role walkthrough, local setup, demo script and submission checklist.
 
 For the official six-agent workflow start with the [independent audit](docs/POST_IMPLEMENTATION_AUDIT.md), [setup and replay](docs/DEMO_GUIDE.md) and [compliance matrix](docs/PS_COMPLIANCE_MATRIX.md). Keep existing environment files. The official catalog requires an explicit import.
@@ -11,7 +13,7 @@ A multilingual municipal grievance portal for synthetic development. Citizens su
 
 See [deployment and live checks](docs/DEPLOYMENT.md) for the official import, credential checks and remaining external steps.
 
-Install Python 3.13 or 3.14, uv, Node 22.12+, npm and Docker Compose. Follow [development setup](docs/DEVELOPMENT_SETUP.md) for the development database, Auth and staff roles. The commands below migrate the configured database and activate the official catalog. Confirm the target is a synthetic development project and back it up before proceeding.
+Install Python 3.13 or 3.14, uv, Node 22.12+, npm and Docker Compose. Follow [development setup](docs/DEVELOPMENT_SETUP.md) for the development database, Auth and staff roles. The commands below migrate the configured database and activate V1 on a fresh installation. Skip the V1 import if a later version is active. Confirm the target is a synthetic development project and back it up before proceeding.
 
 ```bash
 test -f .env || cp .env.example .env
@@ -22,7 +24,7 @@ export FALLBACK_ENABLED=false SPEECH_API_KEY='' SMTP_HOST='' LANGFUSE_ENABLED=fa
 (cd backend && uv sync --frozen && uv run python -m app.preflight)
 (cd backend && uv run alembic upgrade head && uv run python -m app.catalog validate && \
   uv run python -m app.catalog import && uv run python -m app.preflight --database)
-# Check for version 006 and 30 categories before starting.
+# Check for head 009 and 30 categories on a new V1 installation.
 ./infrastructure/dev.sh
 ```
 

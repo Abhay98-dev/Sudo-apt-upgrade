@@ -22,6 +22,8 @@ import {
   Plus,
   ShieldCheck,
   ChartColumn,
+  BookOpen,
+  MessageCircle,
   ClipboardCheck,
   LockKeyhole,
 } from "lucide-react";
@@ -36,8 +38,10 @@ import {
 import { Button } from "./components/ui/button";
 import City from "./components/City";
 const Intake = lazy(() => import("./pages/Intake"));
+const Chat = lazy(() => import("./pages/Chat"));
 import { Queue, CaseView, InboxPage, Reviews } from "./pages/Cases";
 const Admin = lazy(() => import("./pages/Admin"));
+const Policies = lazy(() => import("./pages/Policies"));
 import "./i18n";
 import "@fontsource-variable/manrope";
 import "leaflet/dist/leaflet.css";
@@ -240,10 +244,16 @@ function Portal({ uid, email }: { uid: string; email?: string }) {
             {t(citizen ? "My reports" : "Work queue")}
           </NavLink>
           {citizen && (
-            <NavLink to="/new">
-              <Plus />
-              {t("New report")}
-            </NavLink>
+            <>
+              <NavLink to="/chat">
+                <MessageCircle />
+                {t("Chat")}
+              </NavLink>
+              <NavLink to="/new">
+                <Plus />
+                {t("New report")}
+              </NavLink>
+            </>
           )}
           {me.role === "reviewer" && (
             <NavLink to="/reviews">
@@ -252,10 +262,16 @@ function Portal({ uid, email }: { uid: string; email?: string }) {
             </NavLink>
           )}
           {me.role === "admin" && (
-            <NavLink to="/admin">
-              <ChartColumn />
-              {t("Administration")}
-            </NavLink>
+            <>
+              <NavLink to="/admin">
+                <ChartColumn />
+                {t("Administration")}
+              </NavLink>
+              <NavLink to="/policies">
+                <BookOpen />
+                {t("Live policies")}
+              </NavLink>
+            </>
           )}
           <NavLink
             to="/notifications"
@@ -275,11 +291,15 @@ function Portal({ uid, email }: { uid: string; email?: string }) {
               <Route path="/case/:id" element={<CaseView me={me} />} />
               <Route path="/notifications" element={<InboxPage />} />
               {citizen && <Route path="/new" element={<Intake uid={uid} />} />}
+              {citizen && <Route path="/chat" element={<Chat />} />}
               {me.role === "reviewer" && (
                 <Route path="/reviews" element={<Reviews />} />
               )}
               {me.role === "admin" && (
-                <Route path="/admin" element={<Admin />} />
+                <>
+                  <Route path="/admin" element={<Admin />} />
+                  <Route path="/policies" element={<Policies />} />
+                </>
               )}
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>

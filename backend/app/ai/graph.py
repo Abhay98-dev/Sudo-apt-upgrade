@@ -23,7 +23,7 @@ from app.ai.telemetry import span
 from app.catalog import rules
 from app.core.database import db, settings
 from app.modules.common import mask, sensitive
-from app.modules.registry import rule
+from app.modules.registry import effective, rule
 
 
 class State(TypedDict, total=False):
@@ -262,7 +262,12 @@ def workflow(event, usage):
     def memory(state):
         c = context(state)
         with db.begin() as s:
-            p = rule(s, org, c.category)
+            p = effective(
+                s,
+                org,
+                c.category,
+                s.one("select * from grievances where org=:o and id=:i", o=org, i=gid),
+            )
             master = rules(s, org)
             if not p or not p["active"] or p["restricted"] or (master and c.category not in master):
                 return {"restricted": True, "reason": "Unknown or restricted policy"}
@@ -293,8 +298,8 @@ def workflow(event, usage):
     def policy(state):
         c = context(state)
         with db() as s:
-            g = s.one("select intake from grievances where org=:o and id=:i", o=org, i=gid)
-            p = rule(s, org, c.category)
+            g = s.one("select * from grievances where org=:o and id=:i", o=org, i=gid)
+            p = effective(s, org, c.category, g)
             plan = DecisionPolicy().plan(
                 s,
                 c,

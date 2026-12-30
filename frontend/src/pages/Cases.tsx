@@ -1,3 +1,5 @@
+import { DeadlineHistory } from "../components/DeadlineHistory";
+import { PolicyDetails } from "../components/PolicyDetails";
 import { Timeline, Technical, ReportBody } from "../components/CaseParts";
 import {
   EmptyState,
@@ -571,6 +573,7 @@ export function InboxPage() {
                 try {
                   await api("notifications/" + n.event + "/read", {});
                   cache.invalidateQueries();
+                  if (!n.gid) return;
                   navigate("/case/" + n.gid, {
                     state: { fromPortal: true, inbox: true },
                   });
@@ -663,7 +666,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     staff &&
     (!g.restricted || me.role === "reviewer") &&
     (["SUBMITTED", "TRIAGE", "REOPENED"].includes(st) || !!review);
-  const registry = useData<Registry>("departments", assigning);
+  const registry = useData<Registry>("departments?gid=" + g.id, assigning);
   const [category, select] = useState(
       review?.proposal?.category || g.extracted?.category || "",
     ),
@@ -695,6 +698,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
     registry.data?.officers.filter(
       (o) =>
         o.available &&
+        (me.role === "reviewer" || (o.tier ?? 0) === g.level) &&
         o.department === policy?.department &&
         (!(g.restricted || policy?.restricted) || o.restricted) &&
         (incident || o.workload < o.capacity),
@@ -753,6 +757,8 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
   }
   const chooseDuplicate =
     !!review?.evidence.candidates?.length && !review.proposal?.incident;
+  if (g.status === "AWAITING_CLARIFICATION" && g.policy?.missing.length)
+    return null;
   if (me.role === "citizen" && g.service_correction)
     return (
       <section className="panel stack">
@@ -871,7 +877,11 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
             <option value="">{t("Choose officer")}</option>
             {eligible.map((o) => (
               <option key={o.uid} value={o.uid}>
-                {short(o.uid)} · {o.workload}/{o.capacity}
+                {short(o.uid)} ·{" "}
+                {t(
+                  ["Duty officer", "Supervisor", "Senior officer"][o.tier ?? 0],
+                )}{" "}
+                · {o.workload}/{o.capacity}
               </option>
             ))}
           </select>
@@ -1011,7 +1021,7 @@ export function CaseView({ me }: { me: Actor }) {
   const g = request.data;
   const catalog = useCatalog();
   const staff = me.role === "admin" || me.role === "reviewer";
-  const registry = useData<Registry>("departments", staff);
+  const registry = useData<Registry>("departments?gid=" + id, staff);
   const reviews = useData<Review[]>(
     "reviews?gid=" + id,
     me.role === "reviewer" && g?.status === "UNDER_REVIEW",
@@ -1070,6 +1080,8 @@ export function CaseView({ me }: { me: Actor }) {
       <div className="case-grid">
         <div className="stack">
           <ReportBody g={g} />
+          <PolicyDetails key={g.version} g={g} citizen={citizen} />
+          <DeadlineHistory g={g} />
           <Timeline history={g.history} />
           {!citizen && <Technical g={g} review={review} />}
         </div>

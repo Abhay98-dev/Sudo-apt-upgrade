@@ -8,7 +8,7 @@ from app.core.auth import DB, Actor, User
 from app.core.database import settings
 from app.modules.cases import get, transition, triage
 from app.modules.common import audit, check, emit
-from app.modules.registry import rule
+from app.modules.registry import effective
 from app.modules.routing import assign, officer_load
 from app.modules.schemas import Decision, Route
 
@@ -20,6 +20,9 @@ def decide(s, user, rid, body):
 
     check_member(s, user)
     user.require("reviewer")
+    from app.modules.common import read_master
+
+    read_master(s, user.org)
     row = s.one("select * from human_reviews where org=:o and id=:i for update", o=user.org, i=rid)
     check(row, "Review unavailable", 404)
     g = get(s, user, row["gid"], True)
@@ -42,7 +45,7 @@ def decide(s, user, rid, body):
         check(proposal, "Modify the proposal to supply a route", 422)
     if body.decision in ("modify", "approve"):
         route = Route.model_validate(proposal)
-        policy = rule(s, user.org, route.category)
+        policy = effective(s, user.org, route.category, g)
         check(
             policy
             and policy["active"]
@@ -51,7 +54,15 @@ def decide(s, user, rid, body):
             "Policy changed. Reload and use Modify to select a current route.",
         )
         check(not policy["restricted"] or user.restricted, "Restricted reviewer required", 403)
-        officer_load(s, user.org, route, policy, g["restricted"] or policy["restricted"])
+        officer_load(
+            s,
+            user.org,
+            route,
+            policy,
+            g["restricted"] or policy["restricted"],
+            g["level"],
+            any_level=True,
+        )
     s.run(
         """update human_reviews set decision=:d,reviewer=:u,comment=:c,proposal=cast(:p as jsonb),version=version+1 where org=:o and id=:i""",
         d=body.decision,
@@ -61,6 +72,16 @@ def decide(s, user, rid, body):
         o=user.org,
         i=rid,
     )
+    if row["evidence"].get("policy_review"):
+        if body.decision == "modify":
+            assign(s, g, route, user, reviewed=True)
+        elif body.decision == "clarify":
+            transition(s, g, "AWAITING_CLARIFICATION", "WAITING_FOR_INPUT", user.uid, body.comment)
+        else:
+            transition(s, g, "TRIAGE", "MANUAL_REQUIRED", user.uid)
+        audit(s, user.org, g["id"], "decision", user.uid, decision=body.decision)
+        s.commit()
+        return {"queued": False}
     emit(
         s,
         user.org,
@@ -196,6 +217,10 @@ def execute(s, event, state):
                     bool(actor),
                     approving=bool(actor and review["decision"] == "approve"),
                 )
+            if s.one("select policy_pending from grievances where org=:o and id=:i", o=o, i=i)[
+                "policy_pending"
+            ]:
+                return "clarification"
             audit(s, o, i, "executed", evidence=evidence)
             return "assigned"
         except HTTPException as exc:

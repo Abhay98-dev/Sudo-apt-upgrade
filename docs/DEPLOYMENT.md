@@ -36,6 +36,7 @@ docker compose -f docker-compose.dev.yml up -d --wait redis
 cd backend
 uv run alembic upgrade head
 uv run python -m app.catalog validate
+# Fresh V1 installation only. Skip if a later version is active.
 uv run python -m app.catalog import
 uv run python -m app.ai.graph
 uv run python -m app.preflight --database
@@ -43,7 +44,7 @@ cd ..
 ./infrastructure/dev.sh
 ```
 
-Confirm version and head both read 006 and the catalog has 30 categories for the supplied revision. Preflight reports configuration presence, not successful authentication. The combined launcher installs frontend packages, repeats idempotent migration and initialization, and starts all local services. Check http://localhost:5173 and run ./infrastructure/smoke.sh in a second shell with uv on PATH. Use [the role walkthrough](DEMO_GUIDE.md) to sign in as synthetic citizens, reviewer, officer and administrator. The operator grants these roles only after first login. Review staff clearance separately. For fully isolated replay without Supabase use [Testing](TESTING.md).
+Confirm version and head both read 009 on the combined Member A branch. Expect 30 categories for V1, 40 for V2, 50 for V3 or 60 for V4. See the [Member A guide](MEMBER_A.md) for live activation, container mounts and migration 008 coordination. Preflight reports configuration presence, not successful authentication. The combined launcher installs frontend packages, repeats idempotent migration and initialization, and starts all local services. Check http://localhost:5173 and run ./infrastructure/smoke.sh in a second shell with uv on PATH. Use [the role walkthrough](DEMO_GUIDE.md) to sign in as synthetic citizens, reviewer, officer and administrator. The operator grants these roles only after first login. Review staff clearance separately. For fully isolated replay without Supabase use [Testing](TESTING.md).
 
 ### Database operator checklist
 
@@ -84,4 +85,4 @@ GEMINI_API_KEY='' FALLBACK_ENABLED=true uv run python -c 'from app.ai.providers 
 
 ## Upgrade for continuous case memory
 
-Apply 006 before starting the updated application. Stop older workers and publishers before accepting learning events. From backend run `uv run alembic upgrade head` with the schema owner, then reapply infrastructure/grants.sql for split roles. Use `uv run python -m app.preflight --database` to confirm 006 and inspect learned_vectors separately from history_vectors. Restart the API, workers and publisher together. No catalog reimport or bulk embedding is needed. AI_ENABLED and LEARN_FROM_CLOSURES must both be true to learn. The latter defaults to true. Each new eligible summary can incur embedding charges. Use synthetic cases for the [demonstration and withdrawal test](AI_WORKFLOW.md#demonstration).
+Apply 006 before starting the updated application. Stop older workers and publishers before accepting learning events. From backend run `uv run alembic upgrade head` with the schema owner, then reapply infrastructure/grants.sql for split roles. Use `uv run python -m app.preflight --database` to confirm the current head and inspect learned_vectors separately from history_vectors. Restart the API, workers and publisher together. No catalog reimport or bulk embedding is needed. AI_ENABLED and LEARN_FROM_CLOSURES must both be true to learn. The latter defaults to true. Each new eligible summary can incur embedding charges. Use synthetic cases for the [demonstration and withdrawal test](AI_WORKFLOW.md#demonstration).
