@@ -7,7 +7,8 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-from app.core.database import Store, session, settings
+from app.core.database import Store, db, reads, session, settings
+from app.core.metrics import spent
 from app.core.models import Membership
 
 DB = Annotated[Store, Depends(session, scope="function")]
@@ -30,6 +31,11 @@ def keys():
 
 
 def identity(token: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())]):
+    with spent("auth"):
+        return verify(token)
+
+
+def verify(token):
     try:
         if not settings.supabase_url.startswith("https://"):
             raise HTTPException(503, "Configure Supabase Auth")
@@ -47,25 +53,31 @@ def identity(token: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer()
         raise HTTPException(401, "Invalid or expired session") from None
 
 
-def actor(s: DB, user: Annotated[tuple, Depends(identity)]):
+def actor(user: Annotated[tuple, Depends(identity)]):
+    """The membership is read on every request, so a disabled account stops at once."""
     uid, email = user
     org = settings.org_id
-    row = s.get(Membership, (org, uid))
-    if not row:
-        s.run("insert into users values(:uid,:email) on conflict do nothing", uid=uid, email=email)
-        s.run(
-            "insert into organization_memberships(org,uid) values(:org,:uid) on conflict do nothing",
-            org=org,
-            uid=uid,
-        )
-        s.commit()
-        row = s.get(Membership, (org, uid))
+    with spent("auth"):
+        # A short session of its own: the connection is free again before the endpoint runs.
+        with reads() as s:
+            row = s.get(Membership, (org, uid))
+        if not row:
+            with db.begin() as s:
+                s.run(
+                    "insert into users values(:uid,:email) on conflict do nothing",
+                    uid=uid,
+                    email=email,
+                )
+                s.run(
+                    "insert into organization_memberships(org,uid) values(:org,:uid) on conflict do nothing",
+                    org=org,
+                    uid=uid,
+                )
+            with reads() as s:
+                row = s.get(Membership, (org, uid))
     if not row or not row.active:
         raise HTTPException(403, "Membership disabled")
-    # Release the connection before FastAPI schedules the endpoint.
-    result = Actor(org=org, uid=uid, role=row.role, restricted=row.restricted)
-    s.rollback()
-    return result
+    return Actor(org=org, uid=uid, role=row.role, restricted=row.restricted)
 
 
 User = Annotated[Actor, Depends(actor)]

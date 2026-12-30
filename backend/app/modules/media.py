@@ -9,6 +9,7 @@ from pydantic import Field
 
 from app.core.auth import DB, User
 from app.core.config import settings
+from app.core.metrics import spent
 from app.modules.cases import get
 from app.modules.common import check, emit, lock
 from app.modules.schemas import Input
@@ -27,13 +28,14 @@ def storage(method, path, **kwargs):
     check(token and settings.supabase_url.startswith("https://"), "Configure private storage", 503)
     headers = {"apikey": token, "Authorization": "Bearer " + token, **kwargs.pop("headers", {})}
     try:
-        r = httpx.request(
-            method,
-            settings.supabase_url + "/storage/v1/object/" + path,
-            headers=headers,
-            timeout=12,
-            **kwargs,
-        )
+        with spent("external"):
+            r = httpx.request(
+                method,
+                settings.supabase_url + "/storage/v1/object/" + path,
+                headers=headers,
+                timeout=12,
+                **kwargs,
+            )
         r.raise_for_status()
         return r
     except httpx.HTTPError:

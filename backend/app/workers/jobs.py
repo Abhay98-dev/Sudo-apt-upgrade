@@ -3,11 +3,13 @@ import time
 
 import structlog
 from celery import Celery
+from celery.signals import worker_process_init
 from kombu.exceptions import OperationalError
 
 from app.ai.graph import process
 from app.ai.telemetry import span
-from app.core.database import db, settings
+from app.core.database import db, engine, settings
+from app.core.metrics import begin
 from app.modules.common import audit, emit
 from app.modules.sla import scan
 
@@ -33,10 +35,17 @@ app.conf.update(
 app.task(name="civic.scan")(scan)
 
 
+@worker_process_init.connect
+def own_connections(**_):
+    """A forked worker must open its own connections and leave those of its parent alone."""
+    engine.dispose(close=False)
+
+
 def publish():
     with db.begin() as s:
         events = s.rows("""update outbox_events set lease=null,next_at=now()+interval '30 seconds' where id in
         (select id from outbox_events where not done and next_at<=now() order by next_at limit 30 for update skip locked) returning id,kind""")
+    sent = []
     for e in events:
         try:
             deliver.apply_async(
@@ -44,12 +53,15 @@ def publish():
                 task_id=str(e["id"]),
                 queue="notifications" if e["kind"] in ("notify", "email") else "ai",
                 retry=False,
+                headers={"queued": time.time()},
             )
+            sent.append(e["id"])
         except (OperationalError, OSError):
             log.warning("broker unavailable", event_id=str(e["id"]))
             break
+    if sent:
         with db.begin() as s:
-            s.run("update outbox_events set published=now() where id=:id", id=e["id"])
+            s.run("update outbox_events set published=now() where id=any(:ids)", ids=sent)
 
 
 def notify(s, e):
@@ -214,6 +226,9 @@ def finish(s, e, usage, error=None):
 
 @app.task(name="civic.deliver")
 def deliver(eid):
+    work = begin()
+    queued = getattr(deliver.request, "queued", None)
+    waited = round(1000 * (time.time() - queued)) if queued else None
     with db.begin() as s:
         event = claim(s, eid)
         if not event:
@@ -227,6 +242,15 @@ def deliver(eid):
             with span(trace_id, "notifications"):
                 notify(s, event)
             finish(s, event, [])
+            log.info(
+                "attempt finished",
+                event_id=str(eid),
+                kind="notify",
+                attempt=event["attempts"],
+                queue_ms=waited,
+                outcome="done",
+                **work.fields(),
+            )
             return
     log.info(
         "claimed",
@@ -269,7 +293,11 @@ def deliver(eid):
         "attempt finished",
         event_id=str(eid),
         kind=event["kind"],
+        attempt=event["attempts"],
+        queue_ms=waited,
+        outcome="done" if not error else "failed" if event["attempts"] >= 3 else "retry",
         error=error,
+        **work.fields(),
         provider_attempts=[
             {key: item.get(key) for key in ("provider", "status", "error", "ms")} for item in usage
         ],

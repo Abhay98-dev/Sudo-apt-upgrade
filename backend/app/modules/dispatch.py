@@ -15,6 +15,7 @@ from fastapi import APIRouter, Header
 from app.ai.telemetry import span
 from app.core.auth import DB, User
 from app.core.database import db, settings
+from app.core.metrics import spent
 from app.modules.common import audit, check
 from app.modules.schemas import Input
 
@@ -133,7 +134,7 @@ def dispatch(event):
             if g["restricted"] or g["identity_hidden"]:
                 trace["result"] = "suppressed"
                 check(False, "Suppressed restricted dispatch", 403)
-        with department_client() as client:
+        with department_client() as client, spent("external"):
             r = client.post(
                 settings.dispatch_url,
                 headers={
