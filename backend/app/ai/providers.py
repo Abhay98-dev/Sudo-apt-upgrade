@@ -9,6 +9,7 @@ from pydantic import Field
 
 from app.ai import budget
 from app.core.config import settings as cfg
+from app.core.metrics import spent
 from app.modules.schemas import Input
 
 
@@ -37,7 +38,7 @@ def request(usage, name, model, url, headers, parse, **kwargs):
         record = {"provider": name, "model": model}
         usage.append(record)
         try:
-            with budget.permit(name + ":" + model):
+            with budget.permit(name + ":" + model), spent("external"):
                 r = httpx.post(
                     url,
                     headers=headers,

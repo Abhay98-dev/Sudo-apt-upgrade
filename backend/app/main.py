@@ -18,7 +18,8 @@ from starlette.exceptions import HTTPException as StarletteError
 
 from app.ai.intake import router as intake
 from app.core.config import settings
-from app.core.database import db, engine
+from app.core.database import engine, reads
+from app.core.metrics import begin, spent
 from app.modules.api import router
 from app.modules.dispatch import router as dispatch
 from app.modules.live_policy import router as policy
@@ -43,12 +44,13 @@ ai_slots = asyncio.Semaphore(4)
 def limit(key, maximum):
     minute = int(time.time() / 60)
     try:
-        count = (
-            broker.pipeline()
-            .incr(f"rate:{minute}:{key}")
-            .expire(f"rate:{minute}:{key}", 70)
-            .execute()[0]
-        )
+        with spent("redis"):
+            count = (
+                broker.pipeline()
+                .incr(f"rate:{minute}:{key}")
+                .expire(f"rate:{minute}:{key}", 70)
+                .execute()[0]
+            )
     except redis.RedisError:
         with guard:
             if counts.get("minute") != minute:
@@ -97,7 +99,7 @@ async def track(request: Request, call_next):
     from starlette.concurrency import run_in_threadpool
 
     request.state.id = str(uuid4())
-    start = time.monotonic()
+    work = begin()
     try:
         path = request.url.path.rstrip("/")
         health = path in {"/health", "/health/live", "/health/ready"}
@@ -151,12 +153,18 @@ async def track(request: Request, call_next):
             "X-Frame-Options": "DENY",
         }
     )
-    log.info(
-        "request",
-        request_id=request.state.id,
-        status=response.status_code,
-        ms=round(1000 * (time.monotonic() - start)),
-    )
+    fields = {
+        "request_id": request.state.id,
+        "method": request.method,
+        # The template, such as /grievances/{gid}: a real path or query can hold case details.
+        "route": getattr(request.scope.get("route"), "path", "unknown"),
+        "status": response.status_code,
+        "bytes": int(response.headers.get("content-length", 0)),
+        **work.fields(),
+    }
+    log.info("request", **fields)
+    if fields["ms"] >= settings.slow_request_ms:
+        log.warning("slow_request", **fields)
     return response
 
 
@@ -176,7 +184,7 @@ def live():
 
 @app.get("/health/ready")
 def ready():
-    with db() as s:
+    with reads() as s:
         s.run("select id from organizations limit 1")
     try:
         broker.ping()

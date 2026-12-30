@@ -67,6 +67,8 @@ class Settings(BaseSettings):
         return self
 
     scan_seconds: int = Field(60, ge=5)
+    slow_request_ms: int = Field(1000, ge=1)
+    slow_query_ms: int = Field(500, ge=1)
 
     @model_validator(mode="after")
     def trusted_dispatch_url(self):
