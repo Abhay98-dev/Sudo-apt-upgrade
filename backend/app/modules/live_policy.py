@@ -10,8 +10,9 @@ from pydantic import Field
 from app.catalog import ROOT, install, read, rules
 from app.core.auth import DB, User
 from app.core.config import settings
-from app.modules import cases
-from app.modules.common import audit, check, check_member, emit, read_master, sensitive
+from app.core.database import Batch
+from app.modules import cases, policy_versions
+from app.modules.common import audit, check, check_member, emit, history, read_master, sensitive
 from app.modules.policy import for_case, resolve
 from app.modules.priority import LEVELS, floor
 from app.modules.schemas import Input
@@ -19,14 +20,38 @@ from app.modules.schemas import Input
 router = APIRouter(prefix="/api/v1")
 
 
-def detach(s, g):
+class Roll:
+    """What a policy change needs to know about the locked cases, read once."""
+
+    def __init__(self, s, o, cases):
+        self.departments = {
+            r["uid"]: r["department"]
+            for r in s.rows("select uid,department from officer_profiles where org=:o", o=o)
+        }
+        self.crews = {}
+        for g in cases:
+            if g["incident"] and g["status"] in ("ASSIGNED", "IN_PROGRESS"):
+                self.crews.setdefault(g["incident"], set()).add(g["id"])
+
+    def leave(self, g):
+        """Take a case off its shared incident. True when others still work on it."""
+        crew = self.crews.get(g["incident"], set())
+        crew.discard(g["id"])
+        return bool(crew)
+
+
+def detach(s, g, roll=None):
     """Retire shared work only when this is its last active member."""
     key = {"o": g["org"], "i": g["id"], "k": g["incident"]}
     if g["incident"]:
-        if s.one(
-            """select 1 from grievances where org=:o and incident=:k and id<>:i
+        if (
+            roll.leave(g)
+            if roll
+            else s.one(
+                """select 1 from grievances where org=:o and incident=:k and id<>:i
                    and status in ('ASSIGNED','IN_PROGRESS')""",
-            **key,
+                **key,
+            )
         ):
             return
         s.run("update incidents set status='RESOLVED' where org=:o and id=:k", **key)
@@ -36,7 +61,25 @@ def detach(s, g):
     )
 
 
-def bind(s, g, m, answers, *, refreshing=False):
+def move(s, g, status, processing, note):
+    """Like cases.transition for a row the caller has locked, without reading it back."""
+    s.run(
+        """update grievances set status=:st,processing_status=:p,version=version+1
+        where org=:o and id=:i""",
+        st=status,
+        p=processing,
+        o=g["org"],
+        i=g["id"],
+    )
+    updated = {**g, "status": status, "processing_status": processing, "version": g["version"] + 1}
+    history(s, updated, None, note)
+    return updated
+
+
+def bind(s, g, m, answers, *, roll=None):
+    """Apply the current policy to a case whose row is locked. `roll` marks a policy change;
+    `s` may then be a Batch."""
+    refreshing = roll is not None
     o, i = g["org"], g["id"]
     code = m["category_id"]
     intake = dict(g["intake"] or {})
@@ -54,11 +97,15 @@ def bind(s, g, m, answers, *, refreshing=False):
         and not missing
         and not restricted
         and not policy["require_review"]
-        and s.one(
-            "select 1 from officer_profiles where org=:o and uid=:u and department=:d",
-            o=o,
-            u=g["officer"],
-            d=policy["department"],
+        and (
+            roll.departments.get(g["officer"]) == policy["department"]
+            if refreshing
+            else s.one(
+                "select 1 from officer_profiles where org=:o and uid=:u and department=:d",
+                o=o,
+                u=g["officer"],
+                d=policy["department"],
+            )
         )
     )
     if g["officer"] and g["status"] == "AWAITING_CLARIFICATION" and not refreshing:
@@ -83,29 +130,35 @@ def bind(s, g, m, answers, *, refreshing=False):
             **key,
         )
         if not keep:
-            detach(s, g)
-    # A running escalation has its own timer. Its recorded base SLA still changes.
-    updated = s.one(
-        """update grievances set category=:c,priority=:p,policy_version=:v,
-       due=case when level>0 and due is not null then due else :due end,
-       scanned=null, effective_department=:dept, policy_pending=:pending,
-       policy_answers=cast(:answers as jsonb),intake=cast(:intake as jsonb),
-       restricted=:r,identity_hidden=identity_hidden or :hidden,
-       officer=case when :keep then officer end,incident=case when :keep then incident end,
-       estimate=null where org=:o and id=:i returning *""",
+            detach(s, g, roll)
+    fields = {
+        "category": code,
+        "priority": priority,
+        "policy_version": m["version"],
+        # A running escalation has its own timer. Its recorded base SLA still changes.
+        "due": g["due"] if g["level"] > 0 and g["due"] is not None else policy["due"],
+        "scanned": None,
+        "effective_department": policy["department"],
+        "policy_pending": bool(missing),
+        "policy_answers": answers,
+        "intake": intake,
+        "restricted": restricted,
+        "identity_hidden": g["identity_hidden"] or policy["protected"] or confidential,
+        "officer": g["officer"] if keep else None,
+        "incident": g["incident"] if keep else None,
+        "estimate": None,
+    }
+    s.run(
+        """update grievances set category=:category,priority=:priority,
+       policy_version=:policy_version,due=:due,scanned=:scanned,
+       effective_department=:effective_department,policy_pending=:policy_pending,
+       policy_answers=cast(:policy_answers as jsonb),intake=cast(:intake as jsonb),
+       restricted=:restricted,identity_hidden=:identity_hidden,officer=:officer,
+       incident=:incident,estimate=:estimate where org=:o and id=:i""",
         **key,
-        c=code,
-        p=priority,
-        v=m["version"],
-        due=policy["due"],
-        dept=policy["department"],
-        pending=bool(missing),
-        answers=json.dumps(answers),
-        intake=json.dumps(intake),
-        r=restricted,
-        hidden=policy["protected"] or confidential,
-        keep=keep,
+        **{**fields, "policy_answers": json.dumps(answers), "intake": json.dumps(intake)},
     )
+    updated = {**g, **fields}
     if refreshing:
         audit(
             s,
@@ -117,12 +170,11 @@ def bind(s, g, m, answers, *, refreshing=False):
             missing=missing,
         )
     if missing:
-        updated = cases.transition(
+        updated = move(
             s,
             updated,
             "AWAITING_CLARIFICATION",
             "WAITING_FOR_INPUT",
-            None,
             f"Policy V{policy['generation']} · "
             + " · ".join(q["prompt"] for q in policy["missing"]),
         )
@@ -130,13 +182,13 @@ def bind(s, g, m, answers, *, refreshing=False):
             emit(s, o, i, "notify", role="reviewer", message="REVIEW")
     elif refreshing:
         if keep:
-            return cases.transition(s, updated, g["status"], "SUCCEEDED", None, "Policy updated")
+            return move(s, updated, g["status"], "SUCCEEDED", "Policy updated")
         return review(s, updated, "Policy updated. Confirm the current route.")
     return updated
 
 
 def review(s, g, reason):
-    updated = cases.transition(s, g, "UNDER_REVIEW", "WAITING_FOR_REVIEW", None, reason)
+    updated = move(s, g, "UNDER_REVIEW", "WAITING_FOR_REVIEW", reason)
     s.run(
         """insert into human_reviews(org,gid,case_version,proposal,reason,evidence)
        values(:o,:i,:v,'null'::jsonb,:r,jsonb_build_object('policy_review',true))""",
@@ -150,28 +202,34 @@ def review(s, g, reason):
 
 
 def refresh(s, o, master):
-    for g in s.rows(
+    """Apply a new policy to every open case. The writes are sent together at the end, so
+    the time does not grow by several network round trips for each case."""
+    open_cases = s.rows(
         """select * from grievances where org=:o and status not in ('CLOSED','RESOLVED')
                   order by id for update""",
         o=o,
-    ):
+    )
+    roll = Roll(s, o, open_cases)
+    writes = Batch(s)
+    for g in open_cases:
         code = g["category"] or (g["intake"] or {}).get("category")
         if code in master:
-            bind(s, g, master[code], g["policy_answers"], refreshing=True)
+            bind(writes, g, master[code], g["policy_answers"], roll=roll)
         elif code:
             # Retired local-demo codes predate V1 and cannot be guessed from a new master.
-            detach(s, g)
-            s.run(
+            detach(writes, g, roll)
+            writes.run(
                 "update human_reviews set decision='superseded',version=version+1 where org=:o and gid=:i and decision is null",
                 o=o,
                 i=g["id"],
             )
-            s.run(
+            writes.run(
                 "update grievances set officer=null,incident=null,estimate=null where org=:o and id=:i",
                 o=o,
                 i=g["id"],
             )
-            review(s, g, "Previous service retired. Select a current service.")
+            review(writes, g, "Previous service retired. Select a current service.")
+    writes.flush()
 
 
 def public_policy(p):
@@ -250,11 +308,23 @@ def activate(s: DB, user: User, body: Activation):
 
 @router.get("/admin/policy-updates")
 def versions(s: DB, user: User):
+    """List V1 to V4 with their status, validation result and changes."""
     user.require("admin")
-    return s.rows(
+    installed = s.rows(
         "select generation,revision,active,created from catalogs where org=:o order by created",
         o=user.org,
     )
+    return policy_versions.describe(installed)
+
+
+@router.get("/admin/policy-updates/rejected")
+def rejected_versions(user: User):
+    """Show how the supplied invalid files are refused. This never changes a policy."""
+    user.require("admin")
+    try:
+        return policy_versions.rejected()
+    except OSError:
+        raise HTTPException(503, "Policy files unavailable. Check the datasets mount.") from None
 
 
 def needs_photo(s, g):

@@ -1,5 +1,6 @@
 import json
 import re
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -216,13 +217,16 @@ def audit(s, org, gid, event, actor=None, **details):
 
 
 def emit(s, org, gid, kind, **payload):
-    return s.one(
-        "insert into outbox_events(org,gid,kind,payload) values(:o,:g,:k,cast(:p as jsonb)) returning id",
+    event = uuid4()
+    s.run(
+        "insert into outbox_events(id,org,gid,kind,payload) values(:id,:o,:g,:k,cast(:p as jsonb))",
+        id=event,
         o=org,
         g=gid,
         k=kind,
         p=json.dumps(payload, default=str),
-    )["id"]
+    )
+    return event
 
 
 def history(s, g, actor, note="", event=None):

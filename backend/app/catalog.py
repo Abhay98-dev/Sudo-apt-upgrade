@@ -9,7 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from app.core.database import db, settings
 from app.modules.common import lock, mask, sensitive
-from app.modules.registry import configure
+from app.modules.registry import configure_all
 from app.modules.schemas import Policy
 
 ROOT = Path(__file__).resolve().parents[2] / "datasets/official"
@@ -97,43 +97,43 @@ def install(s, o, snapshot):
     s.run(
         "insert into catalogs(org,revision,generation) values(:o,:v,:n)", o=o, v=rev, n=generation
     )
-    for k, d in depts.items():
-        s.run(
-            "insert into departments(org,name) values(:o,:d) on conflict do nothing",
-            o=o,
-            d=d["department_name"],
-        )
-        s.run(
-            "insert into directory values(:o,:v,:k,cast(:d as jsonb))",
-            o=o,
-            v=rev,
-            k=k,
-            d=json.dumps(d),
-        )
-    for k, m in cats.items():
-        protected = m["sensitive"] or m["identity_hiding"]
-        version = configure(
-            s,
-            o,
+    s.many(
+        "insert into departments(org,name) values(:o,:d) on conflict do nothing",
+        [{"o": o, "d": d["department_name"]} for d in depts.values()],
+    )
+    s.many(
+        "insert into directory values(:o,:v,:k,cast(:d as jsonb))",
+        [{"o": o, "v": rev, "k": k, "d": json.dumps(d)} for k, d in depts.items()],
+    )
+    versions = configure_all(
+        s,
+        o,
+        [
             Policy(
                 category=k,
                 department=m["responsible_department"],
                 hours=m["sla_days"] * 24,
-                review=protected or not m["auto_resolution_allowed"],
-                restricted=protected,
-                radius=0 if protected else settings.search_radius,
-            ),
-            official=True,
-        )
-        s.run(
-            "insert into master values(:o,:v,:k,:dept,:version,cast(:d as jsonb))",
-            o=o,
-            v=rev,
-            k=k,
-            dept=m["responsible_department_id"],
-            version=version,
-            d=json.dumps(m),
-        )
+                review=m["sensitive"] or m["identity_hiding"] or not m["auto_resolution_allowed"],
+                restricted=m["sensitive"] or m["identity_hiding"],
+                radius=0 if m["sensitive"] or m["identity_hiding"] else settings.search_radius,
+            )
+            for k, m in cats.items()
+        ],
+    )
+    s.many(
+        "insert into master values(:o,:v,:k,:dept,:version,cast(:d as jsonb))",
+        [
+            {
+                "o": o,
+                "v": rev,
+                "k": k,
+                "dept": m["responsible_department_id"],
+                "version": versions[k],
+                "d": json.dumps(m),
+            }
+            for k, m in cats.items()
+        ],
+    )
     if generation > 1:
         # Preserve the original reference and department. Never re-ingest or re-embed V1.
         s.run(
@@ -150,6 +150,7 @@ def install(s, o, snapshot):
         from app.modules.live_policy import refresh
 
         refresh(s, o, rules(s, o))
+    references, precedents = [], []
     for k, h in history.items():
         c = h["category_id"]
         private = any(x["sensitive"] or x["identity_hiding"] for x in [cats[c], h]) or sensitive(
@@ -158,29 +159,27 @@ def install(s, o, snapshot):
         i = None
         if not private and h.get("hours") and h["status"] in ("Resolved", "Closed"):
             i = uuid5(NAMESPACE_URL, rev + k)
-            s.run(
-                "insert into historical_cases values(:o,:i,:c,:t,:r,:hours,'SYNTHETIC')",
-                o=o,
-                i=i,
-                c=c,
-                t=mask(h["complaint_text"]),
-                r=mask(h["resolution_text"]),
-                hours=h["hours"],
+            references.append(
+                {
+                    "o": o,
+                    "i": i,
+                    "c": c,
+                    "t": mask(h["complaint_text"]),
+                    "r": mask(h["resolution_text"]),
+                    "hours": h["hours"],
+                }
             )
         safe = {
             key: val
             for key, val in h.items()
             if key not in ("complaint_text", "resolution_text", "citizen_feedback")
         }
-        s.run(
-            "insert into precedents values(:o,:v,:k,:c,cast(:d as jsonb),:i)",
-            o=o,
-            v=rev,
-            k=k,
-            c=c,
-            d=json.dumps(safe),
-            i=i,
-        )
+        precedents.append({"o": o, "v": rev, "k": k, "c": c, "d": json.dumps(safe), "i": i})
+    s.many(
+        "insert into historical_cases values(:o,:i,:c,:t,:r,:hours,'SYNTHETIC')",
+        references,
+    )
+    s.many("insert into precedents values(:o,:v,:k,:c,cast(:d as jsonb),:i)", precedents)
     return True
 
 

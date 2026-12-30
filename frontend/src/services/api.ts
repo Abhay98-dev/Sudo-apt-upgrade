@@ -169,8 +169,18 @@ export type Review = {
   };
 };
 class Unavailable extends Error {}
+// Activating a policy rechecks every open report in one transaction.
+const LIMITS: Record<string, number> = {
+  drafts: 85000,
+  "admin/policy-updates": 120000,
+};
 // The service answered and said no. Any other failure leaves the outcome unknown.
 export class Refused extends Error {}
+// No complete answer arrived, so the service may still be working on the request.
+export const unanswered = (e: unknown) =>
+  e instanceof TypeError ||
+  e instanceof DOMException ||
+  e instanceof SyntaxError;
 
 export async function api<T>(
   path: string,
@@ -191,7 +201,7 @@ export async function api<T>(
         "Content-Type": file ? "application/octet-stream" : "application/json",
       },
       body: file ? body : body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(path === "drafts" ? 85000 : 25000),
+      signal: AbortSignal.timeout(body ? (LIMITS[path] ?? 25000) : 25000),
     },
   );
   if (res.status === 401) {

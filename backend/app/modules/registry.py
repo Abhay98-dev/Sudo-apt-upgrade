@@ -37,37 +37,72 @@ def rule(s, org, category, lock=False):
     )
 
 
-def configure(s, org, p: Policy, author=None, official=False):
-    if not official:
-        lock(s, f"master:{org}")
-    if not official and s.one("select 1 from catalogs where org=:o and active", o=org):
-        raise HTTPException(409, "Import a new Category Master revision")
-    lock(s, f"{org}:{p.category}")
+PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"]
+INSERT_RULE = """insert into policy_rules(org,category,version,department,radius,restricted,review,active,author)
+    values(:o,:category,:v,:department,:radius,:restricted,:review,:active,:a)"""
+INSERT_SLA = "insert into sla_rules values(:o,:c,:v,:p,:h)"
+
+
+def validate(old, p: Policy):
     if p.restricted and (not p.review or p.radius):
         raise HTTPException(422, "Restricted policies require review and zero radius")
+    if old and old["restricted"] and not p.restricted:
+        raise HTTPException(409, "Cannot downgrade restricted policy")
+
+
+def configure_all(s, org, policies):
+    """Write a whole official snapshot in a fixed number of statements. The caller holds
+    the master lock and has added the departments. Every priority has the same limit."""
+    s.run(
+        """select pg_advisory_xact_lock(hashtextextended(k,0))
+        from unnest(cast(:keys as text[])) k""",
+        keys=sorted(f"{org}:{p.category}" for p in policies),
+    )
+    latest = {
+        r["category"]: r
+        for r in s.rows(
+            """select distinct on (category) category,version,restricted from policy_rules
+            where org=:o order by category,version desc""",
+            o=org,
+        )
+    }
+    versions = {}
+    for p in policies:
+        old = latest.get(p.category)
+        validate(old, p)
+        versions[p.category] = old["version"] + 1 if old else 1
+    s.many(
+        INSERT_RULE,
+        [{"o": org, "v": versions[p.category], "a": None, **p.model_dump()} for p in policies],
+    )
+    s.many(
+        INSERT_SLA,
+        [
+            {"o": org, "c": p.category, "v": versions[p.category], "p": level, "h": p.hours}
+            for p in policies
+            for level in PRIORITIES
+        ],
+    )
+    return versions
+
+
+def configure(s, org, p: Policy, author=None):
+    lock(s, f"master:{org}")
+    if s.one("select 1 from catalogs where org=:o and active", o=org):
+        raise HTTPException(409, "Import a new Category Master revision")
+    lock(s, f"{org}:{p.category}")
     s.run(
         "insert into departments(org,name) values(:o,:d) on conflict do nothing",
         o=org,
         d=p.department,
     )
     old = rule(s, org, p.category)
-    if old and old["restricted"] and not p.restricted:
-        raise HTTPException(409, "Cannot downgrade restricted policy")
+    validate(old, p)
     version = 1 if not old else old["version"] + 1
-    s.run(
-        """insert into policy_rules(org,category,version,department,radius,restricted,review,active,author)
-        values(:o,:category,:v,:department,:radius,:restricted,:review,:active,:a)""",
-        o=org,
-        v=version,
-        a=author,
-        **p.model_dump(),
-    )
-    for priority, factor in zip(
-        ["LOW", "MEDIUM", "HIGH", "URGENT", "CRITICAL"],
-        [1] * 5 if official else [2, 1, 0.5, 0.25, 0.25],
-    ):
+    s.run(INSERT_RULE, o=org, v=version, a=author, **p.model_dump())
+    for priority, factor in zip(PRIORITIES, [2, 1, 0.5, 0.25, 0.25]):
         s.run(
-            "insert into sla_rules values(:o,:c,:v,:p,:h)",
+            INSERT_SLA,
             o=org,
             c=p.category,
             v=version,
