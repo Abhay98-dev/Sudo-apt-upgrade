@@ -1,3 +1,5 @@
+from threading import Event, Thread
+
 import httpx
 import pytest
 from fastapi import HTTPException
@@ -141,6 +143,42 @@ def test_publisher_skips_a_job_that_another_publisher_holds(portal, monkeypatch)
         assert locked not in sent
     publish()
     assert sent.count(locked) == 1 and len(sent) == len(set(sent))
+
+
+def test_publisher_does_not_wait_for_a_working_worker(portal, monkeypatch):
+    send(portal())
+    claimed, release, done = Event(), Event(), Event()
+    sent = []
+
+    def work(eid):
+        with db.begin() as s:
+            assert claim(s, eid)
+            claimed.set()
+            release.wait(10)
+
+    def start_worker(**kw):
+        sent.append(kw["args"][0])
+        if len(sent) == 1:
+            worker.start()
+            assert claimed.wait(5)
+
+    def poll():
+        publish()
+        done.set()
+
+    monkeypatch.setattr(deliver, "apply_async", start_worker)
+    worker = Thread(target=lambda: work(sent[0]))
+    publisher = Thread(target=poll)
+    publisher.start()
+    try:
+        assert done.wait(3), "the publisher waited for the worker's transaction"
+    finally:
+        release.set()
+        publisher.join(10)
+        worker.join(10)
+    with db() as s:
+        jobs = s.one("select count(*) n,count(published) sent,count(lease) held from outbox_events")
+    assert jobs["n"] == jobs["sent"] == len(sent) and jobs["held"] == 1
 
 
 def test_mask_malformed_response(monkeypatch):

@@ -61,7 +61,13 @@ def publish():
             break
     if sent:
         with single() as s:
-            s.run("update outbox_events set published=now() where id=any(:ids)", ids=sent)
+            # A worker may already hold a job that was just sent. It records the time itself in
+            # claim(), so do not wait for its transaction: that also delayed the next poll.
+            s.run(
+                """update outbox_events set published=now() where id in
+                (select id from outbox_events where id=any(:ids) for update skip locked)""",
+                ids=sent,
+            )
 
 
 def notify(s, e):
@@ -96,8 +102,8 @@ def notify(s, e):
 
 def claim(s, eid):
     event = s.one(
-        """update outbox_events set lease=gen_random_uuid(),next_at=now()+interval '150 seconds',attempts=attempts+1
-    where id=:id and not done and (lease is null or next_at<=now()) returning *""",
+        """update outbox_events set lease=gen_random_uuid(),next_at=now()+interval '150 seconds',attempts=attempts+1,
+    published=coalesce(published,now()) where id=:id and not done and (lease is null or next_at<=now()) returning *""",
         id=eid,
     )
     if not event:
@@ -312,4 +318,4 @@ if __name__ == "__main__":
             publish()
         except SQLAlchemyError:
             log.warning("outbox database unavailable")
-        time.sleep(3)
+        time.sleep(settings.publish_seconds)

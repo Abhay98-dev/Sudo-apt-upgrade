@@ -66,7 +66,9 @@ class Settings(BaseSettings):
             raise ValueError("Time simulation requires APP_ENV=demo")
         return self
 
-    scan_seconds: int = Field(60, ge=5)
+    scan_seconds: int = Field(120, ge=5)
+    # A job lost by the broker is sent again after 30 seconds, so do not poll less often.
+    publish_seconds: int = Field(5, ge=1, le=30)
     slow_request_ms: int = Field(1000, ge=1)
     slow_query_ms: int = Field(500, ge=1)
 
