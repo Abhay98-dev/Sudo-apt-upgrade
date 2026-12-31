@@ -345,6 +345,18 @@ def progress(s, g, actor, body):
     o, i, k = g["org"], g["id"], g["incident"]
     if resolving:
         check(body.note, "Resolution evidence required", 422)
+        check(
+            not s.one(
+                """select 1 from grievance_tasks t join grievances g on g.org=t.org and g.id=t.gid
+                where t.org=:o and (g.id=:i or (g.incident=:k and g.officer=:u))
+                and t.required and t.status<>'DONE' limit 1""",
+                o=o,
+                i=i,
+                k=k,
+                u=actor.uid,
+            ),
+            "Required tasks are still open",
+        )
         from app.catalog import rules
 
         m = rules(s, o).get(g["category"])

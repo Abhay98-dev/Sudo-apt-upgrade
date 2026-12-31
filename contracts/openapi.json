@@ -16,7 +16,8 @@
               "unlink",
               "retry",
               "confirm_service",
-              "feedback"
+              "feedback",
+              "proceed"
             ],
             "title": "Action",
             "type": "string"
@@ -483,6 +484,18 @@
               }
             ],
             "title": "Service Correction"
+          },
+          "silence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Silence"
           },
           "status": {
             "title": "Status",
@@ -1153,6 +1166,122 @@
           "restricted"
         ],
         "title": "Summary",
+        "type": "object"
+      },
+      "TaskAction": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "start",
+              "progress",
+              "complete",
+              "transfer",
+              "reassign"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "TaskAction",
+        "type": "object"
+      },
+      "TaskDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 11,
+            "title": "After",
+            "type": "array"
+          },
+          "department": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Department",
+            "type": "string"
+          },
+          "hours": {
+            "default": 48,
+            "maximum": 720.0,
+            "minimum": 1.0,
+            "title": "Hours",
+            "type": "integer"
+          },
+          "needs": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 11,
+            "title": "Needs",
+            "type": "array"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "department"
+        ],
+        "title": "TaskDraft",
+        "type": "object"
+      },
+      "TaskPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskDraft"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "title": "TaskPlan",
         "type": "object"
       },
       "Turn": {
@@ -2398,6 +2527,101 @@
         "summary": "Answer"
       }
     },
+    "/api/v1/grievances/{gid}/tasks": {
+      "get": {
+        "operationId": "listing_api_v1_grievances__gid__tasks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Gid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Listing"
+      },
+      "post": {
+        "description": "Add linked tasks. Reviewers, admins and the case's assigned officer may plan work.",
+        "operationId": "create_api_v1_grievances__gid__tasks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Gid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskPlan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create"
+      }
+    },
     "/api/v1/grievances/{gid}/timeline": {
       "get": {
         "operationId": "timeline_api_v1_grievances__gid__timeline_get",
@@ -2944,6 +3168,81 @@
           }
         ],
         "summary": "Decision"
+      }
+    },
+    "/api/v1/tasks": {
+      "get": {
+        "description": "Tasks the caller owns. Returns task data and a case reference, never complaint text.",
+        "operationId": "mine_api_v1_tasks_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mine"
+      }
+    },
+    "/api/v1/tasks/{tid}/actions": {
+      "post": {
+        "operationId": "act_api_v1_tasks__tid__actions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Act"
       }
     },
     "/api/v1/uploads/sign": {

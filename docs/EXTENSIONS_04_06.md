@@ -2,7 +2,7 @@
 
 ## Integration
 
-Start from PR #11, commit `43bd255`. Migration `011` currently follows `009`. If `010` lands first, rebase, change the parent of `011` to `010` and retest on a disposable database. If `011` lands first, the author of `010` should point it to `011`. Verify a single head with `cd backend && uv run alembic heads`.
+Migration `011` follows the linked department tasks migration `010` from PR #13. The expected chain is `009 → 010 → 011`. Verify a single head with `cd backend && uv run alembic heads`. If a test database ran the earlier version of `011` directly after `009`, check for missing task tables before deployment. Recreate a disposable fixture or reconcile the schema on a copy before upgrading a persistent database.
 
 Before deployment check `uv run alembic current` using the intended database. For a database at the expected parent, take a restorable backup, run `uv run alembic upgrade head`, reapply the runtime grants in `infrastructure/grants.sql` as the schema owner if using separate roles, and deploy the matching API and UI together. A database reporting the older experimental revision `workflows` is outside this branch's history. Compare the schemas and plan a separate reconciliation before upgrading it. Do not stamp a revision to bypass that mismatch. Downgrading removes descriptors, decisions and inspection history. Use a restored snapshot for a rollback that needs those records.
 

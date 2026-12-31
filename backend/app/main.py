@@ -27,6 +27,7 @@ from app.modules.media import router as media
 from app.modules.operations import router as operations
 from app.modules.proof import router as proof
 from app.modules.reviews import router as reviews
+from app.modules.task_api import router as tasks
 
 structlog.configure(
     processors=[structlog.processors.TimeStamper(fmt="iso"), structlog.processors.JSONRenderer()]
@@ -204,3 +205,4 @@ app.include_router(reviews)
 app.include_router(proof)
 app.include_router(media)
 app.include_router(operations)
+app.include_router(tasks)

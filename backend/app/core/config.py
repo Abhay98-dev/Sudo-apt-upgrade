@@ -71,6 +71,9 @@ class Settings(BaseSettings):
         return self
 
     scan_seconds: int = Field(60, ge=5)
+    # Extension 05. Wait this long for a citizen before each reminder, and send this many.
+    reminder_seconds: int = Field(86400, ge=5)
+    reminder_limit: int = Field(2, ge=1, le=10)
     slow_request_ms: int = Field(1000, ge=1)
     slow_query_ms: int = Field(500, ge=1)
 

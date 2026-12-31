@@ -51,6 +51,7 @@ class Action(Input):
         "retry",
         "confirm_service",
         "feedback",
+        "proceed",
     ]
     note: str = Field(default="", max_length=1000)
     route: Route | None = None
@@ -113,6 +114,7 @@ class Receipt(Summary):
 class Detail(Receipt):
     human_intervention_required: bool = False
     deadlines: list[dict] = Field(default_factory=list)
+    silence: dict | None = None
     policy: dict | None = None
     service_correction: dict | None = None
     work: dict | None = None
@@ -121,3 +123,23 @@ class Detail(Receipt):
     attachments: list[dict]
     history: list[dict]
     audit: list[dict] | None = None
+
+
+class TaskDraft(Input):
+    title: str = Field(min_length=3, max_length=120)
+    department: str = Field(min_length=1, max_length=120)
+    note: str = Field(default="", max_length=500)
+    hours: int = Field(default=48, ge=1, le=720)
+    required: bool = True
+    needs: list[int] = Field(default_factory=list, max_length=11)
+    after: list[UUID] = Field(default_factory=list, max_length=11)
+
+
+class TaskPlan(Input):
+    tasks: list[TaskDraft] = Field(min_length=1, max_length=12)
+
+
+class TaskAction(Input):
+    action: Literal["start", "progress", "complete", "transfer", "reassign"]
+    note: str = Field(default="", max_length=500)
+    department: str | None = Field(None, max_length=120)

@@ -11,6 +11,7 @@ from app.ai.telemetry import span
 from app.core.database import db, engine, settings
 from app.core.metrics import begin
 from app.modules.common import audit, emit
+from app.modules.silence import remind
 from app.modules.sla import scan
 
 log = structlog.get_logger()
@@ -29,10 +30,17 @@ app.conf.update(
             "task": "civic.scan",
             "schedule": settings.scan_seconds,
             "options": {"queue": "maintenance"},
-        }
+        },
+        # Extension 05. A demo with a short wait checks as often as the deadline scan.
+        "reminders": {
+            "task": "civic.remind",
+            "schedule": max(settings.scan_seconds, min(settings.reminder_seconds // 4, 900)),
+            "options": {"queue": "maintenance"},
+        },
     },
 )
 app.task(name="civic.scan")(scan)
+app.task(name="civic.remind")(remind)
 
 
 @worker_process_init.connect
@@ -78,7 +86,7 @@ def notify(s, e):
         """insert into notifications(org,uid,event,gid,message,simulated)
     select m.org,m.uid,:id,:g,:message,case when not g.restricted and not g.identity_hidden then cast(:preview as jsonb) end from organization_memberships m join grievances g on m.org=g.org and g.id=:g
     where m.org=:o and active and (m.uid=:recipient or m.role=:role)
-    and (g.citizen=m.uid or ((not g.restricted or m.restricted) and (m.role='reviewer' or g.officer=m.uid or (m.role='officer' and :message in ('FORMER_REOPENED','OVERDUE')))))
+    and (g.citizen=m.uid or ((not g.restricted or m.restricted) and (m.role='reviewer' or g.officer=m.uid or (m.role='officer' and :message in ('FORMER_REOPENED','TASK_ASSIGNED','TASK_READY','TASK_LOOP','OVERDUE')))))
     on conflict do nothing returning uid""",
         o=e["org"],
         id=e["id"],
