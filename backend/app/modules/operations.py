@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/v1")
 
 
 @router.get("/notifications")
-def inbox(s: DB, user: User, offset: int = Query(0, ge=0)):
+def inbox(s: DB, user: User, offset: int = Query(0, ge=0, le=100000)):
     return s.rows(
         """select event,case when message='FORMER_REOPENED' or (:officer and g.officer is distinct from :u) then null else gid end gid,message,case when not g.restricted then simulated end simulated,seen,n.created,count(*) filter(where not seen) over() unread
      from notifications n join grievances g on n.org=g.org and n.gid=g.id

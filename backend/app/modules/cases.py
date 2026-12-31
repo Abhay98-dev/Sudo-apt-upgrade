@@ -359,8 +359,19 @@ def change(s, user, gid, body):
         elif a == "proceed":
             # Extension 05. A person may stop waiting for a silent citizen and route the
             # case by hand. It needs a written reason and never closes anything.
-            check(st == "AWAITING_CLARIFICATION" and not g["officer"])
+            check(st == "AWAITING_CLARIFICATION")
             check(n, "Enter a reason", 422)
+            if g["officer"]:
+                # An overdue waiting case may have been escalated to an owner, who has
+                # no legal action on it. Release that slot so it can be routed by hand.
+                from app.modules.live_policy import detach
+
+                detach(s, g)
+                s.run(
+                    "update grievances set officer=null,incident=null where org=:o and id=:i",
+                    o=o,
+                    i=gid,
+                )
             transition(s, g, "TRIAGE", manual, u, n)
         else:
             g = triage(s, g, u)

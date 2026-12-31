@@ -232,7 +232,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
             )
         urgent = bool(
             re.search(
-                r"urgent|danger|immediate|fire\b|injur|electrocution|fatal|legal|disciplinary|court order|तातडी|तुरंत|खतरा|धोका|जखमी|आग लगी",
+                r"urgent|danger|immediate|fire\b|injur|electrocution|fatal|\blegal|disciplinary|court order|तातडी|तुरंत|खतरा|धोका|जखमी|आग लगी",
                 text,
             )
         )
