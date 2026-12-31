@@ -476,6 +476,90 @@ def test_feedback_close_reopen_and_forget(chat):
     assert len(pushed) == before
 
 
+@pytest.fixture
+def spoken(chat, monkeypatch):
+    """Voice notes switched on. The returned dict holds what the speech service will hear."""
+    said = {"text": ""}
+    monkeypatch.setattr(settings, "speech_api_key", "test-speech")
+    monkeypatch.setattr(settings, "whatsapp_allow_ai", True)
+    monkeypatch.setattr(settings, "storage_service_credential", "test-storage")
+    monkeypatch.setattr(settings, "supabase_url", "https://storage.example")
+    monkeypatch.setattr(wa, "download_twilio_media", lambda url: (b"sound", "audio/ogg"))
+    monkeypatch.setattr(flow, "sanitize", lambda data, mime: data)
+    monkeypatch.setattr(flow, "storage", lambda *a, **k: None)
+    monkeypatch.setattr(flow.providers, "transcribe", lambda *a: said["text"])
+    return said
+
+
+def voice(sent):
+    return say(sent, media=[{"url": MEDIA, "type": "audio/ogg"}])
+
+
+def asked(sent, portal, track):
+    """The officer asks a question and the citizen opens it in the chat."""
+    g = case(session()["uid"])
+    act(
+        portal("reviewer"),
+        {"id": str(g["id"]), "version": g["version"]},
+        "clarify",
+        note="Which area exactly?",
+    )
+    say(sent, f"status {track}")
+    want = {"kind": "reply", "gid": str(g["id"])}
+    assert session()["pending_action"] == want
+    return want
+
+
+def test_first_voice_note_can_answer_an_officer(chat, spoken):
+    portal, sent, _ = chat
+    _, _, track = file_case(sent)
+    asked(sent, portal, track)
+    earlier = str(uuid4())
+    sql(
+        "update whatsapp_sessions set pending_attachments=cast(:a as jsonb) where org=:o and wa_id=:w",
+        a=json.dumps([earlier]),
+        w=WA,
+    )
+    spoken["text"] = "It is the lane behind the bus stand"
+    assert t("en", "voice_ask") in voice(sent)
+    assert t("en", "voice_ask") in voice(sent)  # a second one must not bury the question either
+    reply = say(sent, "yes")
+    assert t("en", "voice_heard", text=spoken["text"]) in reply
+    assert t("en", "reply_sent", id=track) in reply
+    ses = session()
+    assert ses["pending_action"] is None and ses["voice_consent_at"]
+    # The answer went to the case. Only the photo sent before it waits for the next report.
+    assert ses["pending_attachments"] == [earlier] and ses["pending_transcript"] is False
+
+
+def test_question_survives_a_refused_voice_note(chat, spoken):
+    portal, sent, _ = chat
+    _, _, track = file_case(sent)
+    want = asked(sent, portal, track)
+    assert t("en", "voice_ask") in voice(sent)
+    assert t("en", "voice_discarded") in say(sent, "no")
+    assert session()["pending_action"] == want
+    assert t("en", "voice_ask") in voice(sent)
+    assert t("en", "reply_sent", id=track) in say(sent, "The lane behind the bus stand")
+    ses = session()
+    assert ses["pending_action"] is None and ses["voice_consent_at"] is None
+
+
+def test_forget_clears_unused_voice_transcripts(chat, spoken):
+    _, sent, _ = chat
+    say(sent, "english")
+    uid = session()["uid"]
+    spoken["text"] = COMPLAINT
+    voice(sent)
+    say(sent, "yes")
+    kept = "select transcript from attachments where org=:o and owner_id=:u"
+    assert one(kept, u=uid)["transcript"] == COMPLAINT
+    ses = session()
+    assert len(ses["pending_attachments"]) == 1 and ses["pending_transcript"] is True
+    assert t("en", "deleted") in say(sent, "delete my data")
+    assert one(kept, u=uid)["transcript"] is None
+
+
 # --- buttons and lists -------------------------------------------------------------------
 
 HOOK = "https://civic.example" + PATH
@@ -720,8 +804,14 @@ def test_refused_interactive_falls_back_to_text(taps, monkeypatch):
     assert store == {}
 
 
-def test_undelivered_interactive_is_resent_as_text(taps):
+def test_undelivered_interactive_is_resent_as_text(taps, monkeypatch):
     sent, cards, store, _ = taps
+    kept = {}
+    monkeypatch.setattr(
+        ui,
+        "_set",
+        lambda k, v, ttl, nx=False: kept.update({k: ttl}) or store.update({k: v}) or True,
+    )
     say(sent, "english")
     say(sent, BURST, hook=HOOK)
     sid = [k for k in store if k.startswith("wa:ui:MM")][-1].removeprefix("wa:ui:")
@@ -729,6 +819,8 @@ def test_undelivered_interactive_is_resent_as_text(taps):
     assert to == WA and t("en", "ask_category") in body
     assert ui.failed(sid) is None and ui.failed("") is None
     assert store[f"wa:ui:off:{wa.wa_hash(WA)}"] == "1"
+    # One phone goes without buttons for a day; a refused account is asked again in an hour.
+    assert kept[f"wa:ui:off:{wa.wa_hash(WA)}"] == 86400 and ui.OFF_TTL == 3600
     count = len(cards)
     assert say(sent, "", tap="more:9", hook=HOOK)
     assert len(cards) == count

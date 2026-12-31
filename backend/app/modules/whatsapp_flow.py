@@ -209,6 +209,8 @@ class Chat:
         # Tap buttons or a list for one of the replies, and the list page that was asked for.
         self.ui: dict | None = None
         self.page = 0
+        # The voice note this message put in the media basket, and the flag it replaced.
+        self.voice: tuple[str, bool] | None = None
 
     @property
     def lang(self) -> str:
@@ -720,6 +722,12 @@ def _forget(c: Chat) -> None:
             o=c.org,
             u=c.uid,
         )
+        s.run(
+            """update attachments set transcript=null
+            where org=:o and owner_id=:u and gid is null and transcript is not null""",
+            o=c.org,
+            u=c.uid,
+        )
         s.run(FORGET_SESSION, n=gone, o=c.org, w=c.wa_id)
     # Forgetting the number also ends every consent that was given through it.
     _consent(c, "whatsapp_updates", False, was=True)
@@ -734,7 +742,9 @@ def _text(c: Chat, text: str) -> None:
     pending = c.ses.get("pending_action") or {}
     kind = pending.get("kind")
     if kind == "voice":
-        c.save(pending_action=None)
+        # Agreeing to voice notes must not lose the question the voice note was answering.
+        then = pending.get("then")
+        c.save(pending_action=then)
         if key in YES:
             c.save(voice_consent_at=datetime.now(UTC))
             _consent(c, "voice_transcription", True)
@@ -745,15 +755,18 @@ def _text(c: Chat, text: str) -> None:
         if key in NO:
             c.say("voice_discarded")
             return
-        kind = None
+        pending = then or {}
+        kind = pending.get("kind")
     if kind == "policy" and _draft_answer(c, pending, text):
         return
     if kind == "policy_case" and _case_answer(c, pending, text):
+        _drop_voice(c)
         return
     if kind in ("reply", "reopen"):
         g = _case(c, pending.get("gid"))
         if g and g["status"] in ELIGIBLE[kind]:
             _act(c, g, kind, note=text)
+            _drop_voice(c)
             return
         c.save(pending_action=None)
     state = c.ses.get("state")
@@ -1351,7 +1364,10 @@ def _voice(c: Chat, item: dict) -> str:
         return ""
     ref = {"url": str(item.get("url") or ""), "mime": _mime(item.get("type"))}
     if not c.ses.get("voice_consent_at"):
-        c.save(pending_action={"kind": "voice", **ref})
+        then = c.ses.get("pending_action")
+        if then and then.get("kind") == "voice":
+            then = then.get("then")
+        c.save(pending_action={"kind": "voice", "then": then, **ref})
         c.say("voice_ask")
         return ""
     return _transcribe(c, ref)
@@ -1375,9 +1391,21 @@ def _transcribe(c: Chat, ref: dict) -> str:
         return ""
     c.say("voice_heard", text=heard[:600])
     aid = _store(c, clean, mime, consent=True, transcript=heard)
+    had = bool(c.ses.get("pending_transcript"))
     if aid and _attach(c, aid):
+        c.voice = (str(aid), had)
         c.save(pending_transcript=True)
     return heard
+
+
+def _drop_voice(c: Chat) -> None:
+    """A voice note that answered a question on a case is not evidence for the next report."""
+    if not c.voice:
+        return
+    aid, had = c.voice
+    c.voice = None
+    rest = [x for x in c.ses.get("pending_attachments") or [] if x != aid]
+    c.save(pending_attachments=rest, pending_transcript=had)
 
 
 def send_whatsapp_update(event) -> None:
