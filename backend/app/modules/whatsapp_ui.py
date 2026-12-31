@@ -31,7 +31,7 @@ SID_TTL = 30 * 86400  # how long a template SID is remembered in Redis
 MISS_TTL = 60  # how long one worker waits before trying a failed template again
 OFF_TTL = 3600  # how long nobody asks for templates after Twilio refuses the whole account
 PENDING_TTL = 600  # how long a plain-text twin waits for a delivery failure
-OFF_TTL = 86400  # buttons stay off this long for a phone that did not receive them
+PHONE_OFF_TTL = 86400  # buttons stay off this long for a phone that did not receive them
 LAST_TTL = 86400  # how long the titles of the last buttons or list are remembered
 MAX_ROWS = 10  # WhatsApp shows at most ten rows in one list
 TITLE = 24  # longest list row title
@@ -398,7 +398,7 @@ def failed(message_sid: str) -> tuple[str, str] | None:
     to, body = str(item.get("to") or ""), str(item.get("body") or "")
     if not to or not body:
         return None
-    _set(f"wa:ui:off:{wa.wa_hash(to)}", "1", OFF_TTL)
+    _set(f"wa:ui:off:{wa.wa_hash(to)}", "1", PHONE_OFF_TTL)
     log.warning("whatsapp_interactive_undelivered", wa=wa.wa_hash(to))
     return to, body
 
