@@ -504,6 +504,50 @@ def taps(chat, monkeypatch):
     return sent, cards, store, pushed
 
 
+LATIN = "Aamchya ithe panyachi pipe futliye"
+
+
+def analysis():
+    draft = session()["active_draft_id"]
+    return one("select analysis from drafts where org=:o and id=:i", i=draft)["analysis"]
+
+
+def test_marathi_and_hindi_in_latin_letters(chat):
+    _, sent, _ = chat
+    reply = say(sent, LATIN)
+    ses = session()
+    assert (ses["language"], ses["language_fixed"]) == ("mr", False)
+    assert t("mr", "ask_taluka").split("{")[0] in reply
+    assert (analysis()["category"], analysis()["method"]) == ("C003", "local")
+    summary = say(sent, "Nanded")
+    assert session()["state"] == "AWAITING_CONFIRM"
+    assert t("mr", "confirm_prompt") in summary
+    assert LATIN in summary
+    assert t("mr", "cancelled") in say(sent, "cancel")
+
+    reply = say(sent, "pani ki pipe toot gayi hai")
+    assert session()["language"] == "hi"
+    assert t("hi", "ask_taluka").split("{")[0] in reply
+    assert analysis()["category"] == "C003"
+    say(sent, "cancel")
+
+    # Words both languages share, and plain English, leave the language as it is.
+    say(sent, "light band, rasta kharab")
+    assert session()["language"] == "hi"
+    say(sent, "cancel")
+    say(sent, "The streetlight outside the school is not working")
+    assert session()["language"] == "en"
+    say(sent, "cancel")
+
+    # A language the citizen chose is never changed by what they type.
+    say(sent, "english")
+    reply = say(sent, LATIN)
+    ses = session()
+    assert (ses["language"], ses["language_fixed"]) == ("en", True)
+    assert t("en", "ask_taluka").split("{")[0] in reply
+    assert analysis()["category"] == "C003"
+
+
 def rows(values, step):
     """(id, title) of every row in the variables of a sent list."""
     return [(values[str(n)], values[str(n + 1)]) for n in range(3, len(values) + 1, step)]

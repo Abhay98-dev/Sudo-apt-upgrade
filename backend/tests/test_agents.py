@@ -155,6 +155,49 @@ def test_marathi_waste(sanitation, monkeypatch):
     assert officer["original_text"] == MARATHI and officer["location"]
 
 
+LATIN = "Aamchya ithe panyachi pipe futliye"
+
+
+def test_latin_letter_reports(master, monkeypatch):
+    c = master()
+    for text, category in [
+        (LATIN, "C003"),
+        ("pani ki pipe toot gayi hai", "C003"),
+        ("sadak par bahut gadde hain", "C001"),
+        ("don divsapasun pani yet nahi", "C004"),
+        ("amchya galli madhe kachra uchalla nahi", "C006"),
+        ("kachra takla ahe", "C007"),
+        ("gharasamor gatar tumbli ahe", "C008"),
+        ("street light band ahe", "C009"),
+    ]:
+        d = draft(c, None, text)["analysis"]
+        assert d["category"] == category and d["method"] == "local", text
+        assert d["confidence"] >= settings.match_threshold, text
+    for text in (
+        "gas pipe leak",
+        "drainage pipe futla pani rastyavar",
+        "kachra takla nahi",
+        "nal band hai",
+        "nali band hai aur kachra pada hai",
+    ):
+        assert not draft(c, None, text)["analysis"]["category"], text
+    # The citizen is asked for what is missing in the language they wrote in.
+    for text, question in [
+        (LATIN, "कोणता तालुका बाधित झाला?"),
+        ("pani ki pipe toot gayi hai", "कौन सा तालुका प्रभावित है?"),
+        ("water pipe burst", "Which taluka is affected?"),
+    ]:
+        asked = c.post("/api/v1/drafts", json={"report": {"text": text}}).json()["analysis"]
+        assert (asked["category"], asked["question"]) == ("C003", question), text
+    queries = []
+    monkeypatch.setattr(providers, "embed", lambda q, *_: queries.append(q) or topic(q))
+    gid = confirm(c, draft(c, None, LATIN)).json()["id"]
+    run("analyze")
+    assert queries == ["Pipeline leakage. " + LATIN]
+    r = master("reviewer").get(base + "/" + gid).json()
+    assert r["category"] == "C003" and r["original_text"] == LATIN and not r["restricted"]
+
+
 def test_marathi_without_history_is_readable(master, monkeypatch):
     def unavailable(*args):
         raise providers.Unavailable("embedding")
