@@ -6,14 +6,18 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
+from test_field_checks import seed_hotspot_examples
+from test_person_c import _jpeg_bytes, _textured_image
 from test_security import issuer
 
 from app.core.database import db, settings
 from app.main import app
+from app.modules import media
 from app.seed import demo_id, seed
 from app.workers.jobs import deliver
 
@@ -27,6 +31,14 @@ def test_browser(monkeypatch):
         s.run("truncate civic.organizations cascade")
         seed(s, settings.org_id, True)
     token = issuer(monkeypatch)
+    # Local synthetic photo and private storage stand-in. Exercise the real upload and review API.
+    image = _jpeg_bytes(_textured_image(1))
+    file = {"name": "site.jpg", "mimeType": "image/jpeg", "buffer": image}
+    monkeypatch.setattr(
+        media,
+        "storage",
+        lambda *a, **kw: SimpleNamespace(json=lambda: {"signedURL": "/fixture.jpg"}),
+    )
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=18111, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -75,6 +87,10 @@ def test_browser(monkeypatch):
                     )
 
                 page.route("https://fixture.invalid/auth/v1/**", sign_in)
+                page.route(
+                    "https://fixture.invalid/storage/v1/fixture.jpg",
+                    lambda r: r.fulfill(content_type="image/jpeg", body=image),
+                )
                 page.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
                 page.on("pageerror", lambda err: print(str(err)[:150]))
                 page.goto("http://127.0.0.1:15173")
@@ -104,6 +120,11 @@ def test_browser(monkeypatch):
             expect(citizen.get_by_text("Record voice")).to_be_enabled()
             assert not uploads
             capture(citizen, 1)
+            with citizen.expect_response(
+                lambda r: "/uploads/" in r.url and r.request.method == "PUT"
+            ) as photo:
+                citizen.locator('input[type="file"]').set_input_files(file)
+            assert photo.value.ok
             citizen.get_by_text("Add location").click()
             citizen.evaluate("""() => {
                navigator.geolocation.watchPosition = (cb, fail, opts) => {
@@ -133,11 +154,35 @@ def test_browser(monkeypatch):
             officer = login("ROADS")
             expect(officer.get_by_text("Public works", exact=True)).to_be_visible()
             expect(officer.get_by_text("1 of 100 active assignments", exact=False)).to_be_visible()
+            officer.get_by_text("Preventive inspections", exact=True).click()
+            expect(officer.get_by_text("No recurring hotspots detected")).to_be_visible()
             officer.get_by_text("GRV-", exact=False).first.click()
             officer.get_by_role("button", name="start", exact=True).click()
             officer.get_by_role("button", name="resolve", exact=True).wait_for()
             officer.locator("textarea").fill("Surface patched")
             capture(officer, 3)
+            officer.locator('input[type="file"]').set_input_files(file)
+            officer.get_by_role("button", name="Send photo for review").click()
+            expect(officer.get_by_text("Awaiting evidence review").first).to_be_visible()
+            review.get_by_role("link", name="Reviews").click()
+            review.get_by_text("Repair photos awaiting review").wait_for()
+            review.get_by_role("link", name=re.compile("GRV-")).first.click()
+            expect(review.get_by_text("byte-for-byte identical", exact=False)).to_be_visible()
+            review.get_by_label("Decision reason (required)").fill("Please send a new view")
+            review.get_by_role("button", name="Request another photo").click()
+            expect(review.get_by_text("Replacement requested")).to_be_visible()
+            officer.reload()
+            officer.locator('input[type="file"]').set_input_files(
+                dict(file, buffer=_jpeg_bytes(_textured_image(9)))
+            )
+            officer.get_by_label("Note or resolution details").fill("Surface patched")
+            officer.get_by_role("button", name="Send photo for review").click()
+            expect(officer.get_by_text("Awaiting evidence review").first).to_be_visible()
+            review.reload()
+            review.get_by_label("Decision reason (required)").fill("Site checked independently")
+            review.get_by_role("button", name="Approve evidence").click()
+            expect(review.get_by_text("Evidence approved", exact=True)).to_be_visible()
+            officer.reload()
             officer.get_by_role("button", name="resolve", exact=True).click()
             expect(officer.get_by_text("resolved", exact=True).first).to_be_visible()
             citizen.reload()
@@ -357,6 +402,16 @@ def test_browser(monkeypatch):
             person.get_by_role("link", name="Open report").click()
             expect(person.get_by_role("heading", name="Streetlight not working")).to_be_visible()
             expect(person.get_by_text(ref, exact=True)).to_be_visible()
+            seed_hotspot_examples()
+            officer.goto("http://127.0.0.1:15173/")
+            officer.get_by_text("Preventive inspections", exact=True).click()
+            inspections = officer.locator("details").filter(has_text="Preventive inspections").first
+            expect(inspections.get_by_text("GRV-SAMPLE-2", exact=False)).to_be_visible()
+            inspections.get_by_label("Decision reason (required)").fill(
+                "Inspect the repeated failure"
+            )
+            inspections.get_by_role("button", name="Recommend inspection").click()
+            expect(inspections.get_by_text("Inspection recommended", exact=True)).to_be_visible()
             browser.close()
     finally:
         process.terminate()

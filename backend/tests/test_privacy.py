@@ -308,3 +308,25 @@ def test_whatsapp_consent(chat):  # noqa: F811
         ("whatsapp_updates", False),
         ("voice_transcription", False),
     ]
+
+
+def test_erasure_clears_photo_details_of_unused_uploads(master):  # noqa: F811
+    c, me = master(), demo_id("citizen")
+    place = '{"lat": 19.15, "lon": 77.31}'
+    with db.begin() as s:
+        s.run(
+            """insert into attachments(org,id,owner_id,mime,size,consent,photo)
+            values(:o,:i,:u,'image/jpeg',10,true,cast(:p as jsonb))""",
+            o=settings.org_id,
+            i=uuid4(),
+            u=me,
+            p=place,
+        )
+    held = c.get(P + "/export").json()["attachments"]
+    assert [a["photo"] for a in held] == [{"lat": 19.15, "lon": 77.31}]
+    asked = c.post(R, json={"kind": "erasure", "note": "Please remove my unused photo"}).json()
+    url = f"{Q}/{asked['id']}"
+    assert master("admin").post(url, json={"decision": "done", "reply": "Removed"}).is_success
+    assert fetch("select photo from attachments where org=:o and owner_id=:u", u=me) == {
+        "photo": None
+    }

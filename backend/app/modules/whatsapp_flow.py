@@ -29,7 +29,7 @@ from app.core.database import db
 from app.modules import cases, live_policy, policy, privacy, whatsapp_ui
 from app.modules import whatsapp_twilio as wa
 from app.modules.common import read_master, sensitive
-from app.modules.media import sanitize, storage
+from app.modules.media import describe, sanitize, storage
 from app.modules.schemas import Action, Submit
 from app.modules.templates import TEXT as TEMPLATES
 from app.modules.templates import simulate
@@ -1301,13 +1301,14 @@ def _photo(c: Chat, item: dict) -> str:
     try:
         data, got = wa.download_twilio_media(str(item.get("url") or ""))
         mime = _mime(got) if _mime(got) in wa.SUPPORTED_IMAGE_MIMES else _mime(item.get("type"))
+        photo = describe(data, mime)
         clean = sanitize(data, mime)
     except SoftTimeLimitExceeded:
         raise
     except Exception as exc:  # noqa: BLE001 - a bad or unreachable photo must not end the chat
         log.warning("whatsapp_photo_failed", wa=wa.wa_hash(c.wa_id), error=type(exc).__name__)
         return "photo_bad"
-    aid = _store(c, clean, mime, consent=False)
+    aid = _store(c, clean, mime, consent=False, photo=photo)
     if not aid:
         return "storage_off"
     if not _attach(c, aid):
@@ -1315,7 +1316,15 @@ def _photo(c: Chat, item: dict) -> str:
     return "photo_added" if c.ses.get("active_draft_id") else "photo_idle"
 
 
-def _store(c: Chat, data: bytes, mime: str, *, consent: bool, transcript: str | None = None):
+def _store(
+    c: Chat,
+    data: bytes,
+    mime: str,
+    *,
+    consent: bool,
+    transcript: str | None = None,
+    photo: str | None = None,
+):
     """Puts cleaned media in private storage, already verified. None when storage is off."""
     if not (settings.storage_service_credential and settings.supabase_url.startswith("https://")):
         return None
@@ -1327,8 +1336,8 @@ def _store(c: Chat, data: bytes, mime: str, *, consent: bool, transcript: str | 
         return None
     with db.begin() as s:
         s.run(
-            """insert into attachments(org,id,owner_id,mime,size,verified,consent,transcript)
-            values(:o,:i,:u,:m,:n,true,:c,:t)""",
+            """insert into attachments(org,id,owner_id,mime,size,verified,consent,transcript,photo)
+            values(:o,:i,:u,:m,:n,true,:c,:t,cast(:photo as jsonb))""",
             o=c.org,
             i=aid,
             u=c.uid,
@@ -1336,6 +1345,7 @@ def _store(c: Chat, data: bytes, mime: str, *, consent: bool, transcript: str | 
             n=len(data),
             c=consent,
             t=transcript,
+            photo=photo,
         )
     return aid
 

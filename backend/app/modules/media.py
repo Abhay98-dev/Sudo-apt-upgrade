@@ -1,10 +1,12 @@
+import json
+import struct
 from io import BytesIO
 from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Body, HTTPException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import Field
 
 from app.core.auth import DB, User
@@ -56,6 +58,11 @@ def sanitize(content, mime):
             )
             dest = BytesIO()
             fmt = image.format
+            try:
+                image = ImageOps.exif_transpose(image)
+            except (struct.error, TypeError, KeyError, ValueError, OverflowError):
+                # A malformed orientation tag should not discard otherwise valid pixels.
+                image.load()
             if image.has_transparency_data:
                 rgba = image.convert("RGBA")
                 image = Image.new("RGB", rgba.size, "white")
@@ -72,6 +79,27 @@ def sanitize(content, mime):
     )
     check(valid and b"OpusHead" in content[:4096], "Invalid Opus recording", 422)
     return content
+
+
+def describe(content, mime, aid=None):
+    """Capture time, GPS, hashes and sharpness for photo checks. Run it before sanitize()."""
+    import structlog
+
+    from app.modules.evidence_verify import extract_image_evidence
+
+    try:
+        evidence = extract_image_evidence(content, expected_mime=mime)
+        structlog.get_logger().info(
+            "image_evidence_extracted",
+            attachment_id=str(aid) if aid else None,
+            **evidence.to_safe_log_dict(),
+        )
+        return json.dumps(evidence.to_staff_dict())
+    except ValueError:
+        raise HTTPException(422, "Invalid image") from None
+    except Exception as error:  # noqa: BLE001 - damaged photo details must not stop the upload
+        structlog.get_logger().warning("image_evidence_failed", error=type(error).__name__)
+        return None
 
 
 @router.post("/sign")
@@ -110,29 +138,22 @@ def upload(
     )
     check(row and row["size"] == len(content), "Upload unavailable", 404)
     s.rollback()
-    if row["mime"].startswith("image"):
-        import structlog
-
-        from app.modules.evidence_verify import extract_image_evidence
-
-        try:
-            # Ext 04: extract EXIF time/GPS, hashes, and sharpness BEFORE sanitize() strips EXIF.
-            # Persisting staff-only metadata to DB columns waits for migration 008.
-            _evidence = extract_image_evidence(content, expected_mime=row["mime"])
-            structlog.get_logger().info(
-                "image_evidence_extracted",
-                attachment_id=str(aid),
-                **_evidence.to_safe_log_dict(),
-            )
-        except ValueError:
-            raise HTTPException(422, "Invalid image") from None
-        except Exception as error:  # noqa: BLE001 - damaged photo details must not stop the upload
-            structlog.get_logger().warning("image_evidence_failed", error=type(error).__name__)
+    photo = describe(content, row["mime"], aid) if row["mime"].startswith("image") else None
     data = sanitize(content, row["mime"])
     storage(
         "POST", f"evidence/{user.org}/{aid}", headers={"Content-Type": row["mime"]}, content=data
     )
-    s.run("update attachments set verified=true where org=:o and id=:i", o=user.org, i=aid)
+    check(
+        s.one(
+            """update attachments set verified=true,photo=cast(:photo as jsonb)
+        where org=:o and id=:i and not verified and owner_id=:u returning id""",
+            photo=photo,
+            o=user.org,
+            i=aid,
+            u=user.uid,
+        ),
+        "Upload already completed",
+    )
     if row["mime"].startswith("audio") and row["consent"]:
         emit(s, user.org, None, "speech", attachment=aid)
     s.commit()
@@ -146,6 +167,19 @@ def download(s: DB, user: User, aid: UUID):
     if row["gid"]:
         case = get(s, user, row["gid"])
         check(user.role == "citizen" or not case["identity_hidden"], "Unavailable", 404)
+        if user.role == "citizen" and row["owner_id"] != user.uid:
+            # Repair photos from before photo checks have no row here and stay visible.
+            check(
+                not s.one(
+                    """select 1 from evidence_checks where org=:o and gid=:g
+                and attachment=:a and decision is distinct from 'approved'""",
+                    o=user.org,
+                    g=row["gid"],
+                    a=aid,
+                ),
+                "Unavailable",
+                404,
+            )
     else:
         check(row["owner_id"] == user.uid, "Unavailable", 404)
     s.rollback()

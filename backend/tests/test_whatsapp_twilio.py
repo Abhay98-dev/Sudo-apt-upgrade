@@ -2,20 +2,26 @@ import base64
 import hashlib
 import hmac
 import json
+from datetime import UTC, datetime
+from io import BytesIO
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from PIL import Image
 from test_agents import master, run  # noqa: F401
 from test_cases import act
+from test_person_c import _jpeg_bytes, _textured_image
 
 from app import main
 from app.core.database import db, settings
+from app.modules import media
 from app.modules import whatsapp_flow as flow
 from app.modules import whatsapp_twilio as wa
 from app.modules import whatsapp_ui as ui
+from app.modules.common import emit
 from app.modules.whatsapp_text import LANGS, status_label, t
 
 WA = "whatsapp:+919999000001"
@@ -898,3 +904,58 @@ def test_protected_report_stays_out_of_templates(taps):
     leaked = [v for _, shown, _ in cards for v in shown.values() if "live wire" in v.casefold()]
     assert leaked == []
     assert all("live wire" not in v for v in store.values())
+
+
+def test_private_case_updates_only_leave_by_whatsapp(chat, monkeypatch):
+    _, sent, _ = chat
+    file_case(sent)
+    g = case(session()["uid"])
+    monkeypatch.setattr(settings, "whatsapp_enabled", True)
+    monkeypatch.setattr(settings, "simulation_gateway", True)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example")
+
+    def events():
+        with db.begin() as s:
+            rows = s.rows("select id,kind from outbox_events where org=:o", o=settings.org_id)
+        return {r["id"]: r["kind"] for r in rows}
+
+    def leaves():
+        """Every channel that one new update about this case is queued for."""
+        run("notify")
+        before = events()
+        with db.begin() as s:
+            emit(s, g["org"], g["id"], "notify", message="ASSIGNED", recipient=str(g["citizen"]))
+        run("notify")
+        return sorted(k for i, k in events().items() if i not in before and k != "notify")
+
+    assert leaves() == ["email", "simulated_delivery", "simulated_delivery", "whatsapp"]
+    for flag in ("restricted", "identity_hidden"):
+        sql(f"update grievances set {flag}=true where org=:o and id=:g", g=g["id"])
+        assert leaves() == ["whatsapp"], flag
+        sql(f"update grievances set {flag}=false where org=:o and id=:g", g=g["id"])
+
+
+def test_photo_keeps_its_details_for_repair_checks(chat, spoken, monkeypatch):
+    _, sent, _ = chat
+    stored = []
+    taken = datetime.now(UTC).strftime("%Y:%m:%d %H:%M:%S")
+    camera = _jpeg_bytes(_textured_image(1), exif_time=taken, gps=(19.15, 77.31))
+    monkeypatch.setattr(flow, "sanitize", media.sanitize)
+    monkeypatch.setattr(flow, "storage", lambda *a, **k: stored.append(k["content"]))
+    monkeypatch.setattr(wa, "download_twilio_media", lambda url: (camera, "image/jpeg"))
+    picture = [{"url": MEDIA, "type": "image/jpeg"}]
+    say(sent, "english")
+    say(sent, media=picture)
+    held = "select photo from attachments where org=:o and owner_id=:u"
+    uid = session()["uid"]
+    photo = one(held, u=uid)["photo"]
+    assert photo == json.loads(media.describe(camera, "image/jpeg"))
+    with Image.open(BytesIO(stored[0])) as img:
+        assert not img.getexif()
+
+    # A broken picture is refused and nothing is kept.
+    monkeypatch.setattr(wa, "download_twilio_media", lambda url: (b"not a photo", "image/jpeg"))
+    say(sent, media=picture)
+    assert t("en", "photo_bad") in "\n".join(sent)
+    assert len(stored) == 1
+    assert one("select count(*) n from attachments where org=:o and owner_id=:u", u=uid)["n"] == 1

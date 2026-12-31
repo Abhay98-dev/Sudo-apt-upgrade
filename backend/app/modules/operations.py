@@ -1,12 +1,16 @@
+import json
+from hashlib import sha256
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
+from pydantic import Field
 
 from app.core.auth import DB, User
-from app.modules.common import check
+from app.modules.common import check, check_member
 from app.modules.privacy import record
 from app.modules.registry import officers
+from app.modules.schemas import Input
 
 router = APIRouter(prefix="/api/v1")
 
@@ -77,7 +81,7 @@ def analytics(s: DB, user: User, category: str = ""):
           from ai_runs a join outbox_events e on e.id=a.event join grievances g on g.org=e.org and g.id=e.gid
           cross join lateral jsonb_array_elements(a.usage) u(item)
           where e.org=:o and not g.restricted and not g.identity_hidden and a.created>=now()-interval '24 hours'
-          and u.item->>'provider' in ('gemini','embedding','fallback') group by 1 order by 1""",
+          and u.item->>'provider' in ('gemini','embedding','local_embedding','fallback') group by 1 order by 1""",
             o=user.org,
         ),
         "learning": s.one(
@@ -139,33 +143,87 @@ def hotspots(
     min_gap_days: int = Query(7, ge=1, le=365),
 ):
     """Ext 06: separate duplicate reports of one incident from recurring hotspots."""
-    user.require("admin", "reviewer")
+    user.require("admin", "reviewer", "officer")
+    return hotspot_report(s, user, category, window_days, radius_m, min_gap_days)
+
+
+def hotspot_report(s, user, category="", window_days=365, radius_m=200, min_gap_days=7):
     from app.modules.hotspots import HotspotConfig, analyze_hotspots
 
     rows = s.rows(
-        """select g.tracking_id, g.category, g.status, g.created, g.resolved,
-        g.incident as incident_id, g.restricted, g.identity_hidden,
-        g.intake->>'taluka' as taluka,
-        st_y(l.point::geometry) as latitude,
-        st_x(l.point::geometry) as longitude
-        from grievances g
-        join grievance_locations l on l.org=g.org and l.gid=g.id
+        """select g.tracking_id,g.category,g.status,g.created,g.resolved,
+        g.incident as incident_id,g.intake->>'taluka' as taluka,
+        st_y(l.point::geometry) as latitude,st_x(l.point::geometry) as longitude
+        from grievances g join grievance_locations l on l.org=g.org and l.gid=g.id
         where g.org=:o and not g.restricted and not g.identity_hidden
+          and (:staff or g.officer=:u) and g.category is not null
           and g.created >= now() - make_interval(days => :days)
           and (:c = '' or g.category = :c)
-        order by g.created desc limit 5000""",
+        order by g.created desc,g.id limit 5001""",
         o=user.org,
+        u=user.uid,
+        staff=user.role != "officer",
         days=window_days,
         c=category,
     )
-    return analyze_hotspots(
-        [dict(r) for r in rows],
+    result = analyze_hotspots(
+        [dict(r) for r in rows[:5000]],
         config=HotspotConfig(
             radius_m=radius_m,
             window_days=window_days,
             min_gap_days=min_gap_days,
         ),
     )
+    result["truncated"] = len(rows) > 5000
+    proposals = {}
+    for item in result["recurring_hotspots"]:
+        key = sha256(json.dumps(item["cited_cases"], sort_keys=True).encode()).hexdigest()
+        item["inspection_proposal"]["id"] = key
+        proposals[key] = item["inspection_proposal"]
+    if proposals:
+        for row in s.rows(
+            """select proposal,decision,created from inspection_reviews
+            where org=:o and proposal=any(:ids) and (:staff or officer=:u)
+            order by created""",
+            o=user.org,
+            ids=list(proposals),
+            u=user.uid,
+            staff=user.role != "officer",
+        ):
+            proposals[row["proposal"]].update(status=row["decision"], reviewed_at=row["created"])
+    return result
+
+
+class InspectionDecision(Input):
+    decision: Literal["recommended", "declined"]
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/analytics/hotspots/{proposal}/review")
+def review_inspection(s: DB, user: User, proposal: str, body: InspectionDecision):
+    user.require("officer")
+    check_member(s, user)
+    # Recompute from visible reports using the fixed officer view. The client
+    # cannot supply case IDs, coordinates, another owner or a proposed action.
+    current = hotspot_report(s, user)
+    item = next(
+        (h for h in current["recurring_hotspots"] if h["inspection_proposal"]["id"] == proposal),
+        None,
+    )
+    check(item, "Inspection proposal has changed. Refresh the list.", 409)
+    saved = s.one(
+        """insert into inspection_reviews(org,proposal,officer,decision,citations,reason)
+        values(:o,:p,:u,:d,cast(:c as jsonb),:r) on conflict do nothing returning decision""",
+        o=user.org,
+        p=proposal,
+        u=user.uid,
+        d=body.decision,
+        c=json.dumps(item["cited_cases"]),
+        r=body.reason,
+    )
+    check(saved, "Inspection proposal already reviewed")
+    s.commit()
+    return saved
 
 
 @router.get("/preferences")

@@ -64,7 +64,9 @@ def publish():
             deliver.apply_async(
                 args=[str(e["id"])],
                 task_id=str(e["id"]),
-                queue="notifications" if e["kind"] in ("notify", "email", "whatsapp") else "ai",
+                queue="notifications"
+                if e["kind"] in ("notify", "email", "whatsapp", "simulated_delivery")
+                else "ai",
                 retry=False,
                 headers={"queued": time.time()},
             )
@@ -82,7 +84,7 @@ def notify(s, e):
 
     p = e["payload"]
     row = s.one(
-        "select language,intake->>'language' detected from grievances where org=:o and id=:i for share",
+        "select restricted,identity_hidden,language,intake->>'language' detected from grievances where org=:o and id=:i for share",
         o=e["org"],
         i=e["gid"],
     )
@@ -102,8 +104,21 @@ def notify(s, e):
         role=p.get("role"),
     )
 
-    if settings.smtp_host:
-        for r in recipients:
+    # Private cases never leave by e-mail or the demo gateway. WhatsApp sends its own masked line.
+    private = row["restricted"] or row["identity_hidden"]
+    for r in [] if private else recipients:
+        if settings.simulation_gateway:
+            for channel in ("email", "whatsapp"):
+                emit(
+                    s,
+                    e["org"],
+                    e["gid"],
+                    "simulated_delivery",
+                    notification=e["id"],
+                    uid=r["uid"],
+                    channel=channel,
+                )
+        if settings.smtp_host:
             emit(s, e["org"], e["gid"], "email", uid=r["uid"])
     if settings.whatsapp_enabled:
         # Only the citizen who filed the case, and only if they wrote to us on WhatsApp.
@@ -291,6 +306,10 @@ def deliver(eid):
             from app.modules.dispatch import dispatch
 
             dispatch(event)
+        elif event["kind"] == "simulated_delivery":
+            from app.modules.dispatch import simulate_delivery
+
+            simulate_delivery(event)
         elif event["kind"] == "email":
             from app.modules.mail import mail
 

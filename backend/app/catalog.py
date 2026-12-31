@@ -183,8 +183,11 @@ def install(s, o, snapshot):
     return True
 
 
-def index(limit):
-    from app.ai.providers import embed, space
+def index(limit, local=False):
+    if local:
+        from app.ai.embedding_backup import embed, space
+    else:
+        from app.ai.providers import embed, space
 
     with db() as s:
         labels = s.rows(
@@ -230,9 +233,12 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=["validate", "import", "embed"])
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument(
+        "--local", action="store_true", help="Index only the separate local fallback space"
+    )
     args = parser.parse_args()
     if args.action == "embed":
-        index(max(1, min(args.limit, 100)))
+        index(max(1, min(args.limit, 100)), local=args.local)
     else:
         snapshot = read(args.root)
         print(

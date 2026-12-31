@@ -350,6 +350,21 @@
             ],
             "title": "Estimate"
           },
+          "evidence_checks": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Checks"
+          },
           "extracted": {
             "anyOf": [
               {
@@ -567,6 +582,31 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InspectionDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "recommended",
+              "declined"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "InspectionDecision",
         "type": "object"
       },
       "Pin": {
@@ -1421,7 +1461,7 @@
         "title": "ValidationError",
         "type": "object"
       },
-      "Verdict": {
+      "app__modules__privacy__Verdict": {
         "additionalProperties": false,
         "properties": {
           "decision": {
@@ -1442,6 +1482,32 @@
         "required": [
           "decision",
           "reply"
+        ],
+        "title": "Verdict",
+        "type": "object"
+      },
+      "app__modules__proof__Verdict": {
+        "additionalProperties": false,
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "approve",
+          "reason",
+          "version"
         ],
         "title": "Verdict",
         "type": "object"
@@ -1704,7 +1770,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Verdict"
+                "$ref": "#/components/schemas/app__modules__privacy__Verdict"
               }
             }
           },
@@ -1816,6 +1882,58 @@
           }
         ],
         "summary": "Hotspots"
+      }
+    },
+    "/api/v1/analytics/hotspots/{proposal}/review": {
+      "post": {
+        "operationId": "review_inspection_api_v1_analytics_hotspots__proposal__review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal",
+            "required": true,
+            "schema": {
+              "title": "Proposal",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectionDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Review Inspection"
       }
     },
     "/api/v1/analytics/overview": {
@@ -2087,6 +2205,50 @@
           }
         ],
         "summary": "Confirm"
+      }
+    },
+    "/api/v1/evidence-reviews": {
+      "get": {
+        "operationId": "pending_api_v1_evidence_reviews_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Pending"
       }
     },
     "/api/v1/grievances": {
@@ -2419,6 +2581,69 @@
           }
         ],
         "summary": "Matches"
+      }
+    },
+    "/api/v1/grievances/{gid}/evidence/{aid}": {
+      "post": {
+        "operationId": "decide_api_v1_grievances__gid__evidence__aid__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Gid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "aid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Aid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__modules__proof__Verdict"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Decide"
       }
     },
     "/api/v1/grievances/{gid}/policy-answers": {

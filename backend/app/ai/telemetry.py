@@ -93,11 +93,11 @@ CODES = {
     "action": same("assign", "link", "review"),
     "handoff": same("memory", "duplicates", "policy", "predict", "authorize", "gate", "human"),
     "language": same("en", "hi", "mr", "mixed", "unknown"),
-    "provider": same("gemini", "fallback", "embedding", "speech"),
+    "provider": same("gemini", "fallback", "embedding", "local_embedding", "speech"),
     "risk": {"high": "high", "lower": "lower", "insufficient data": "insufficient_data"},
 }
 COUNTS = {"missing", "count", "agreement", "tokens", "policy", "attempt", "ms"}
-SCORES = {"confidence", "similarity", "combined"}
+SCORES = {"confidence", "similarity", "combined", "threshold"}
 UID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 CASE = re.compile(rf"GRV-[0-9]{{1,9}}|(?:LOCAL-)?{UID}")
 RULE = re.compile(r"C[0-9]{3}")
@@ -124,6 +124,7 @@ def safe(key, value):
             settings.gemini_model,
             settings.gemini_backup_model,
             settings.embedding_model,
+            settings.local_embedding_model,
             settings.fallback_ai_model,
             settings.speech_model,
         }

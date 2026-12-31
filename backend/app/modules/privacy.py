@@ -76,6 +76,12 @@ def erase(s, org, uid) -> dict:
         where org=:o and owner_id=:u and gid is null and transcript is not null returning id""",
         **args,
     )
+    # Capture time and GPS of photos that never became part of a grievance.
+    s.run(
+        """update attachments set photo=null
+        where org=:o and owner_id=:u and gid is null and photo is not null""",
+        **args,
+    )
     email = s.one(
         "update users set email_opt_in=false where id=:u and email_opt_in returning id", u=uid
     )
@@ -164,7 +170,7 @@ def export(s: DB, user: User):
             where org=:o and owner_id=:u and gid is null order by created desc limit 100"""
         ),
         "attachments": rows(
-            """select id,gid,mime,size,created,transcript,consent from attachments
+            """select id,gid,mime,size,created,transcript,consent,photo from attachments
             where org=:o and owner_id=:u order by created desc limit 500"""
         ),
         "notifications": rows(

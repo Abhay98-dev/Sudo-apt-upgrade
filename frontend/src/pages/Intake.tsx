@@ -716,6 +716,11 @@ function ReportForm({
               </label>
             </section>
           )}
+          <input
+            {...register("asset")}
+            aria-label={t("Asset number, if known")}
+            placeholder={t("Asset number, if known")}
+          />
           {map && (
             <>
               {sensitive && (
@@ -828,11 +833,6 @@ function ReportForm({
                 aria-label={t("Nearby landmark")}
                 placeholder={t("Nearby landmark")}
                 onChange={(e) => landmark(e.target.value)}
-              />
-              <input
-                {...register("asset")}
-                aria-label={t("Asset number, if known")}
-                placeholder={t("Asset number, if known")}
               />
               <label>
                 <input

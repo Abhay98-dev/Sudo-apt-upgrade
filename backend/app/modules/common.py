@@ -197,15 +197,27 @@ def check(ok, message="Action conflicts with current state", status=409):
 
 
 def audit(s, org, gid, event, actor=None, **details):
+    decision_actor = details.pop("decision_actor", None)
     if actor is None:
-        details = {
-            "agent": "action",
-            "model": "civic-rules-v2",
-            "confidence": None,
-            "reason": "Validated domain transition or scheduled action",
-            "outcome": "committed",
-            **details,
-        }
+        if event.startswith("operator.") or event in {"operator_role_change", "policy.updated"}:
+            details["actor"] = "ADMIN"
+        elif decision_actor == "AI_SYSTEM":
+            details["actor"] = "AI_SYSTEM"
+        else:
+            details["actor"] = "SYSTEM"
+    else:
+        details["actor"] = "HUMAN"
+    if "reason" in details:
+        details["reasoning"] = details["reason"]
+    if details["actor"] == "AI_SYSTEM":
+        score = details.get("confidence")
+        if not (
+            details.get("model")
+            and details.get("reasoning")
+            and type(score) in (int, float)
+            and 0 <= score <= 1
+        ):
+            raise ValueError("Incomplete AI decision")
     s.run(
         "insert into audit_logs(org,target,event,actor,details) values(:o,:g,:e,:a,cast(:d as jsonb))",
         o=org,

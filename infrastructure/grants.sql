@@ -12,6 +12,7 @@ revoke insert on civic.organization_memberships from civic_app;
 grant insert(org,uid) on civic.organization_memberships to civic_app;
 revoke update on civic.mock_receipts,civic.processed_actions from civic_app;
 revoke update on civic.policy_changes,civic.deadline_history from civic_app;
+revoke insert,update,delete on civic.decision_audit from civic_app;
 -- WhatsApp message ids are purged after a week by civic.whatsapp_purge.
 grant delete on civic.whatsapp_processed_messages to civic_app;
 -- The consent ledger is append-only: a withdrawal is a new row, never an edit.

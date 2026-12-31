@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export DEMO_STATUS_REGISTER='{}' LOCAL_EMBEDDING_MODEL="" SIMULATION_GATEWAY=false DISPATCH_BY_CHANNEL=false
+export DISPATCH_URL=http://127.0.0.1:8000/mock-api/work-orders INFORMATION_CATEGORIES='[]'
 export TEST_PASSWORD="${TEST_PASSWORD:-local-fixture}"
 docker compose -f docker-compose.dev.yml --profile test up -d --build --wait
 export DATABASE_URL="postgresql://civic_test:${TEST_PASSWORD}@127.0.0.1:55439/civic_test" MIGRATION_DATABASE_URL=""

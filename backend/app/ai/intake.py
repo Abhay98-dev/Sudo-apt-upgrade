@@ -144,6 +144,7 @@ class Draft(Input):
     urgency: str | None
     sentiment: str | None
     conflict: bool = False
+    classifier: str | None = None
 
 
 class Confirmation(Input):
@@ -236,6 +237,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
         flagged = False
         similarity = 0
         method = "local" if strong else "manual"
+        classifier = None
         if org and master and not (state["private"] or suspected or turn.category or strong):
             candidate = suggest(clean(report.text), examples_for(org, master[k]["revision"]))
             if candidate in master:
@@ -256,6 +258,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
             if hit:
                 suggested, similarity = hit
                 method = "semantic"
+                classifier = cache.get("classifier", settings.embedding_model)
         if allowed and not suggested:
             usage = []
             with span(correlation or uuid4(), "draft.classification", usage) as metadata:
@@ -270,6 +273,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                     if candidate in master and not answer.uncertain:
                         suggested = candidate
                         method = "provider"
+                        classifier = usage[-1]["model"] if usage else None
                         # A report that instructs the system cannot raise its own score.
                         similarity = 0 if guard.injection(report.text) else answer.confidence
                 except providers.Unavailable:
@@ -343,6 +347,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
                 revision=m.get("revision"),
                 affected=affected,
                 method=method,
+                classifier=classifier,
                 normalized="" if private or hidden else clean(report.text),
                 severity=m.get("default_priority"),
                 urgency="urgent" if urgent else None,
@@ -408,7 +413,7 @@ def draft(s: DB, user: User, turn: Turn):
         "d": result.model_dump_json(),
         "v": turn.version,
         "vec": str(cache["vector"]) if cache else None,
-        "model": providers.space() if cache else None,
+        "model": cache.get("space", providers.space()) if cache else None,
     }
     if turn.draft_id:
         row = s.one(

@@ -1,3 +1,4 @@
+import { DuplicateAndHotspots } from "../components/Hotspots";
 import { useState, type FormEvent } from "react";
 import { useLocation } from "react-router-dom";
 import { MapContainer, TileLayer, CircleMarker } from "react-leaflet";
@@ -80,59 +81,6 @@ type Delivery = {
   status: string;
   attempts: number;
   delivery: { kind: string; department: string };
-};
-type HotspotResponse = {
-  window_days: number;
-  radius_m: number;
-  min_gap_days: number;
-  duplicate_groups: {
-    incident_id: string;
-    category: string | null;
-    report_count: number;
-    tracking_ids: string[];
-    first_reported: string;
-    last_reported: string;
-    broad_location: {
-      latitude: number;
-      longitude: number;
-      taluka: string | null;
-    };
-    reason: string;
-  }[];
-  recurring_hotspots: {
-    distinct_incidents: number;
-    total_reports: number;
-    categories: string[];
-    repaired_then_recurred: number;
-    span_days: number;
-    gaps_days: number[];
-    broad_location: {
-      latitude: number;
-      longitude: number;
-      taluka: string | null;
-      radius_m: number;
-    };
-    root_cause_hypothesis: string;
-    uncertainty_note: string;
-    reason: string;
-    cited_cases: {
-      incident_id: string | null;
-      tracking_ids: string[];
-      category: string | null;
-      first_reported: string;
-      resolved_at: string | null;
-      repaired: boolean;
-    }[];
-    inspection_proposal: {
-      status: string;
-      action: string;
-      summary: string;
-    };
-  }[];
-  summary: {
-    duplicate_group_count: number;
-    recurring_hotspot_count: number;
-  };
 };
 const tabs = [
   "Overview",
@@ -360,95 +308,6 @@ function Overview({
           ))}
         </MapContainer>
       )}
-    </div>
-  );
-}
-
-function DuplicateAndHotspots({
-  category,
-  policies,
-}: {
-  category: string;
-  policies: Policy[];
-}) {
-  const { t } = useTranslation();
-  const hotspots = useData<HotspotResponse>(
-    "analytics/hotspots?window_days=365&category=" +
-      encodeURIComponent(category),
-  );
-  const label = (code: string | null) =>
-    code
-      ? t(policies.find((p) => p.category === code)?.title || code)
-      : t("Unknown");
-
-  return (
-    <div className="stack">
-      <section className="panel stack">
-        <h3>{t("Recurring hotspots vs duplicate reports")}</h3>
-        {hotspots.error ? (
-          <ErrorState retry={hotspots.refetch} />
-        ) : !hotspots.data ? (
-          <Skeleton />
-        ) : (
-          <>
-            <p className="hint">
-              {t("Window")}: {hotspots.data.window_days} {t("days")} ·{" "}
-              {t("Radius")}: {Math.round(hotspots.data.radius_m)} {t("m")} ·{" "}
-              {t("Duplicates")}: {hotspots.data.summary.duplicate_group_count} ·{" "}
-              {t("Recurring hotspots")}:{" "}
-              {hotspots.data.summary.recurring_hotspot_count}
-            </p>
-
-            <h4>{t("Duplicate reports of one incident (not recurring)")}</h4>
-            {!hotspots.data.duplicate_groups.length ? (
-              <EmptyState>{t("No duplicate groups in this window")}</EmptyState>
-            ) : (
-              hotspots.data.duplicate_groups.map((g) => (
-                <div className="hint stack" key={g.incident_id}>
-                  <strong>
-                    {label(g.category)} · {g.report_count} {t("reports")}
-                  </strong>
-                  <p>{g.reason}</p>
-                  <small>
-                    {t("Tracking IDs")}: {g.tracking_ids.join(", ")}
-                  </small>
-                </div>
-              ))
-            )}
-
-            <h4>{t("Recurring incidents over time (root-cause candidates)")}</h4>
-            {!hotspots.data.recurring_hotspots.length ? (
-              <EmptyState>{t("No recurring hotspots detected")}</EmptyState>
-            ) : (
-              hotspots.data.recurring_hotspots.map((h, i) => (
-                <div className="panel stack" key={i}>
-                  <strong>
-                    {h.categories.map(label).join(" + ")} ·{" "}
-                    {h.distinct_incidents} {t("incidents")} · {h.span_days}{" "}
-                    {t("days")}
-                  </strong>
-                  <p>{h.reason}</p>
-                  <p>
-                    <strong>{t("Possible root cause")}:</strong>{" "}
-                    {h.root_cause_hypothesis}
-                  </p>
-                  <p className="hint warn">{h.uncertainty_note}</p>
-                  <p>
-                    <strong>{t("Proposed action")}:</strong>{" "}
-                    {h.inspection_proposal.summary}
-                  </p>
-                  <small>
-                    {t("Cited cases")}:{" "}
-                    {h.cited_cases
-                      .map((c) => c.tracking_ids.join("/"))
-                      .join(", ")}
-                  </small>
-                </div>
-              ))
-            )}
-          </>
-        )}
-      </section>
     </div>
   );
 }

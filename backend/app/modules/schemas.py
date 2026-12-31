@@ -119,6 +119,7 @@ class Detail(Receipt):
     service_correction: dict | None = None
     work: dict | None = None
     location: dict | None
+    evidence_checks: list[dict] | None = None
     attachments: list[dict]
     history: list[dict]
     audit: list[dict] | None = None
