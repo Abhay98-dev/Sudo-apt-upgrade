@@ -37,6 +37,11 @@ app.conf.update(
             "schedule": max(settings.scan_seconds, min(settings.reminder_seconds // 4, 900)),
             "options": {"queue": "maintenance"},
         },
+        "whatsapp_purge": {
+            "task": "civic.whatsapp_purge",
+            "schedule": 86400,
+            "options": {"queue": "maintenance"},
+        },
     },
 )
 app.task(name="civic.scan")(scan)
@@ -59,7 +64,7 @@ def publish():
             deliver.apply_async(
                 args=[str(e["id"])],
                 task_id=str(e["id"]),
-                queue="notifications" if e["kind"] in ("notify", "email") else "ai",
+                queue="notifications" if e["kind"] in ("notify", "email", "whatsapp") else "ai",
                 retry=False,
                 headers={"queued": time.time()},
             )
@@ -100,6 +105,16 @@ def notify(s, e):
     if settings.smtp_host:
         for r in recipients:
             emit(s, e["org"], e["gid"], "email", uid=r["uid"])
+    if settings.whatsapp_enabled:
+        # Only the citizen who filed the case, and only if they wrote to us on WhatsApp.
+        target = s.one(
+            """select g.citizen uid from grievances g join whatsapp_sessions w on w.org=g.org and w.uid=g.citizen
+            where g.org=:o and g.id=:g and not w.opted_out and starts_with(w.wa_id,'whatsapp:') limit 1""",
+            o=e["org"],
+            g=e["gid"],
+        )
+        if target and any(r["uid"] == target["uid"] for r in recipients):
+            emit(s, e["org"], e["gid"], "whatsapp", uid=str(target["uid"]), message=p["message"])
 
 
 def claim(s, eid):
@@ -280,6 +295,10 @@ def deliver(eid):
             from app.modules.mail import mail
 
             mail(event)
+        elif event["kind"] == "whatsapp":
+            from app.modules.whatsapp_flow import send_whatsapp_update
+
+            send_whatsapp_update(event)
         elif event["kind"] == "learn":
             from app.ai.learning import learn
 
@@ -312,6 +331,29 @@ def deliver(eid):
     )
 
 
+@app.task(name="civic.whatsapp_inbound", bind=True, max_retries=4)
+def process_whatsapp_message(self, payload):
+    """One inbound WhatsApp message. The claim row makes a redelivered message harmless."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.modules.whatsapp_flow import handle_inbound_message
+
+    try:
+        outcome = handle_inbound_message(payload)
+    except SQLAlchemyError as exc:
+        raise self.retry(countdown=30, exc=exc) from None
+    if outcome == "busy":
+        # Another worker holds this message. Come back in case that worker died.
+        raise self.retry(countdown=60)
+
+
+@app.task(name="civic.whatsapp_purge")
+def purge_whatsapp_messages():
+    """Message ids are only needed while Twilio may still redeliver them."""
+    with db.begin() as s:
+        s.run("delete from whatsapp_processed_messages where created < now() - interval '7 days'")
+
+
 if __name__ == "__main__":
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -320,4 +362,6 @@ if __name__ == "__main__":
             publish()
         except SQLAlchemyError:
             log.warning("outbox database unavailable")
+        except Exception as exc:  # noqa: BLE001 - the publisher must outlive one bad pass
+            log.error("outbox publish failed", error=type(exc).__name__)
         time.sleep(3)

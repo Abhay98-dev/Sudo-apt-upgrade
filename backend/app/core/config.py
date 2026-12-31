@@ -34,6 +34,22 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_username: str = ""
     smtp_password: str = ""
+    # WhatsApp through Twilio. Off unless enabled and the auth token is set.
+    whatsapp_enabled: bool = False
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_whatsapp_from: str = "whatsapp:+14155238886"
+    # The exact webhook URL saved in the Twilio console. Empty: rebuilt from proxy headers.
+    whatsapp_webhook_url: str = ""
+    whatsapp_sender_rpm: int = 20
+    whatsapp_webhook_rpm: int = 1200
+    whatsapp_queue: str = "notifications"
+    whatsapp_allow_ai: bool = True
+    whatsapp_draft_hours: int = 24
+    # Tap buttons and list pickers; every one has a plain-text twin that is used when it fails.
+    whatsapp_interactive: bool = True
+    # Approved Twilio Content Template for updates sent outside the 24-hour reply window.
+    twilio_update_content_sid: str = ""
     provider_timeout: float = Field(12, gt=0, le=60)
     gemini_read_timeout: float = Field(22, gt=0, le=40)
     ai_request_rpm: int = Field(30, ge=1, le=600)
