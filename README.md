@@ -24,7 +24,7 @@ export FALLBACK_ENABLED=false SPEECH_API_KEY='' SMTP_HOST='' LANGFUSE_ENABLED=fa
 (cd backend && uv sync --frozen && uv run python -m app.preflight)
 (cd backend && uv run alembic upgrade head && uv run python -m app.catalog validate && \
   uv run python -m app.catalog import && uv run python -m app.preflight --database)
-# Check for head 009 and 30 categories on a new V1 installation.
+# Check for head 011 and 30 categories on a new V1 installation.
 ./infrastructure/dev.sh
 ```
 
