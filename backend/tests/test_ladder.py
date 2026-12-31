@@ -315,4 +315,15 @@ def test_escalated_case_may_stop_waiting(master):  # noqa: F811
     with db.begin() as s:
         row = s.one("select officer, level, due from grievances where id=:i", i=active["id"])
     assert row["officer"] is None and row["level"] == 1 and row["due"] is not None
-    assert act(portal("reviewer"), moved.json(), "assign", route=roads_route).status_code == 200
+    route = {
+        "category": "C001",
+        "officer": str(demo_id("WATER")),
+        "priority": "HIGH",
+        "policy_version": 1,
+    }
+    again = act(portal("reviewer"), moved.json(), "assign", route=route)
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "ASSIGNED"
+    with db.begin() as s:
+        kept = s.one("select level, due from grievances where id=:i", i=active["id"])
+    assert kept["level"] == 1 and kept["due"] == row["due"]
