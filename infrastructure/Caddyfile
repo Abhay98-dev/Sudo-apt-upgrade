@@ -1,0 +1,38 @@
+# Public entry point for production: HTTPS, the built portal and the API on one domain.
+# SITE_DOMAIN is set on the web service in docker-compose.prod.yml.
+{$SITE_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# HSTS only for a real domain, so a local trial does not pin HTTPS on localhost.
+	@public not host localhost
+	header @public Strict-Transport-Security "max-age=31536000"
+
+	# API, Twilio webhook and health checks. Caddy keeps the original Host header and
+	# sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host itself, replacing
+	# any copies sent by the client. The backend uses them for the Twilio signature
+	# and for the per-client rate limit.
+	@backend path /api/* /webhooks/* /health /health/*
+	handle @backend {
+		reverse_proxy api:8000
+	}
+
+	# The internal work-order receiver must not be reachable from outside.
+	handle /mock-api/* {
+		respond 404
+	}
+
+	# Everything else is the portal. Unknown paths get index.html for client routing.
+	handle {
+		root * /srv
+		header {
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+			# Map tiles come from another site, so the site origin is still sent to it.
+			Referrer-Policy strict-origin-when-cross-origin
+			# Check for a new release on every load. Unchanged files are not sent again.
+			Cache-Control no-cache
+		}
+		try_files {path} /index.html
+		file_server
+	}
+}
