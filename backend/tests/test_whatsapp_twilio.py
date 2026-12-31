@@ -914,15 +914,19 @@ def test_private_case_updates_only_leave_by_whatsapp(chat, monkeypatch):
     monkeypatch.setattr(settings, "simulation_gateway", True)
     monkeypatch.setattr(settings, "smtp_host", "smtp.example")
 
+    def events():
+        with db.begin() as s:
+            rows = s.rows("select id,kind from outbox_events where org=:o", o=settings.org_id)
+        return {r["id"]: r["kind"] for r in rows}
+
     def leaves():
         """Every channel that one new update about this case is queued for."""
-        sql("delete from outbox_events where org=:o")
+        run("notify")
+        before = events()
         with db.begin() as s:
             emit(s, g["org"], g["id"], "notify", message="ASSIGNED", recipient=str(g["citizen"]))
         run("notify")
-        with db.begin() as s:
-            rows = s.rows("select kind from outbox_events where org=:o", o=settings.org_id)
-        return sorted(r["kind"] for r in rows if r["kind"] != "notify")
+        return sorted(k for i, k in events().items() if i not in before and k != "notify")
 
     assert leaves() == ["email", "simulated_delivery", "simulated_delivery", "whatsapp"]
     for flag in ("restricted", "identity_hidden"):
