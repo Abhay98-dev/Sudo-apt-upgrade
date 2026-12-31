@@ -2,8 +2,15 @@ import ssl
 from uuid import UUID
 
 import httpx
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class DemoStatus(BaseModel):
+    category: str
+    taluka: str
+    question: str = Field(min_length=5, max_length=500)
+    answer: str = Field(min_length=1, max_length=800)
 
 
 class Settings(BaseSettings):
@@ -22,6 +29,11 @@ class Settings(BaseSettings):
     gemini_model: str = ""
     gemini_backup_model: str = ""
     embedding_model: str = ""
+    local_embedding_model: str = Field("", pattern=r"^[a-zA-Z0-9_.:/-]{0,100}$")
+    local_embedding_port: int = Field(11434, ge=1, le=65535)
+    demo_status_register: dict[str, DemoStatus] = {}
+    simulation_gateway: bool = False
+    dispatch_by_channel: bool = False
     fallback_enabled: bool = False
     fallback_ai_api_key: str = ""
     fallback_ai_model: str = ""
@@ -66,6 +78,22 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def protect_clock(self):
+        if self.simulation_gateway and (
+            self.app_env != "demo"
+            or self.dispatch_url != "http://127.0.0.1:8011/work-orders"
+            or not self.dispatch_by_channel
+        ):
+            raise ValueError(
+                "Use the separate loopback receiver only in demo mode with channel routing"
+            )
+        if self.demo_status_register and (
+            self.app_env != "demo"
+            or not all(
+                k.startswith("DEMO-") and v.answer.strip()
+                for k, v in self.demo_status_register.items()
+            )
+        ):
+            raise ValueError("Status fixtures require APP_ENV=demo and DEMO- asset IDs")
         if self.app_time_offset_seconds and self.app_env != "demo":
             raise ValueError("Time simulation requires APP_ENV=demo")
         return self

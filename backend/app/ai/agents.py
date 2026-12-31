@@ -9,6 +9,7 @@ from typing_extensions import TypedDict
 from app.ai.guard import screen
 from app.ai.retrieval import search
 from app.core.config import settings
+from app.modules.answers import verified_answer
 from app.modules.common import audit, check, history
 from app.modules.confidence import enough
 from app.modules.priority import floor
@@ -289,21 +290,51 @@ class ActionExecution:
                 i=i,
             )["reason"]
         current = status()
+        evidence = state["evidence"]
+        score = evidence.get("score") or {}
+        reviewer = None
+        if event["kind"] == "resume":
+            reviewer = s.one(
+                "select reviewer from human_reviews where org=:o and gid=:i and id=:r",
+                o=o,
+                i=i,
+                r=event["payload"]["review"],
+            )
+        # A policy-only abstention has no model prediction. Preserve it as a system event.
+        model = evidence.get("classifier") or (
+            (
+                settings.local_embedding_model
+                if state.get("model", "").startswith("ollama:")
+                else settings.embedding_model
+            )
+            if state.get("vector")
+            else None
+        )
+        if not model and evidence.get("method") == "local":
+            model = "RapidFuzz/token_set_ratio"
+        automated = bool(model and not reviewer and evidence.get("confidence") is not None)
         audit(
             s,
             o,
             i,
             "workflow." + result,
+            reviewer["reviewer"] if reviewer else None,
+            decision_actor="AI_SYSTEM" if automated else "SYSTEM",
             agent="action",
             previous=previous["status"],
             updated=current["status"],
             refs=[r["id"] for r in state["evidence"].get("history", [])],
             reason=reason,
             outcome=result,
-            model="civic-policy-v3",
+            model=model if automated else None,
+            engine="civic-policy-v3",
+            method=evidence.get("method"),
+            category=evidence.get("category") if not state.get("restricted") else None,
+            threshold=settings.decision_threshold if score else None,
+            confidence_basis="combined" if score else "classification",
             embedding_model=state.get("model") if state.get("vector") else None,
             trace=current["trace_id"],
-            confidence=state["evidence"].get("confidence"),
+            confidence=score.get("total", evidence.get("confidence")) if automated else None,
             historical_similarity=max(
                 [r["similarity"] for r in state["evidence"].get("history", [])], default=None
             ),
@@ -340,20 +371,27 @@ class ActionExecution:
 
         if has_open_required_tasks(s, o, i):
             return False
-        # Read the trusted answer in the mutation snapshot. The runtime role has SELECT only.
+        # Validate the exact answer again in the mutation snapshot. The runtime role is read-only on the register.
+        answer = verified_answer(s, g, g["category"], g["policy_version"])
+        if not answer:
+            return False
         updated = s.one(
-            """update grievances g set status='RESOLVED',resolved=now(),version=g.version+1
-            from verified_answers a where g.org=:o and g.id=:i and a.org=g.org and a.gid=g.id
-            and a.category=g.category and a.version=g.policy_version and a.input_version=g.input_version
-            and a.source='authorized_status_lookup' and length(trim(a.answer))>0
-            returning g.*,a.answer""",
+            """update grievances set status='RESOLVED',resolved=now(),version=version+1
+            where org=:o and id=:i and status='ASSIGNED' and not restricted and not identity_hidden
+            and (:fixture or exists (select 1 from verified_answers a where a.org=grievances.org
+              and a.gid=grievances.id and a.category=grievances.category and a.version=grievances.policy_version
+              and a.input_version=grievances.input_version and a.source='authorized_status_lookup'
+              and a.answer=:answer))
+            returning *""",
             o=o,
             i=i,
+            fixture=answer[1],
+            answer=answer[0],
         )
         if not updated:
             return False
         s.run(
             "update assignments set ended=now() where org=:o and gid=:i and ended is null", o=o, i=i
         )
-        history(s, updated, None, updated["answer"], "RESOLUTION_PROPOSED")
+        history(s, updated, None, answer[0], "RESOLUTION_PROPOSED")
         return True

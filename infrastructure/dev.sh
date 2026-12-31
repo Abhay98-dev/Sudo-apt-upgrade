@@ -18,6 +18,10 @@ source .venv/bin/activate
 MOCK_TOKEN="$(python -c 'import secrets; from app.core.config import settings; print(settings.mock_token or secrets.token_urlsafe(32))')"
 export MOCK_TOKEN
 [[ ${#MOCK_TOKEN} -ge 24 ]] || { echo "MOCK_TOKEN must have at least 24 characters"; exit 1; }
+if python -c 'from app.core.config import settings; raise SystemExit(not settings.simulation_gateway)'; then
+  uvicorn app.demo_gateway:app --host 127.0.0.1 --port 8011 --no-access-log &
+  pids+=("$!")
+fi
 uvicorn app.main:app --no-access-log &
 pids+=("$!")
 celery -A app.workers.jobs:app worker -Q ai,maintenance,notifications --concurrency=2 --loglevel=WARNING &

@@ -16,7 +16,19 @@ def accepted(hits):
 
 def rank(org, revision, text, correlation, cache):
     """Return the accepted category code with its measured score, or None."""
-    args = {"o": org, "r": revision, "m": providers.space()}
+    from app.ai import embedding_backup
+
+    for provider in (providers, embedding_backup):
+        if provider is embedding_backup and not settings.local_embedding_model:
+            break
+        hit = _rank(org, revision, text, correlation, cache, provider)
+        if hit or "vector" in cache:
+            return hit
+    return None
+
+
+def _rank(org, revision, text, correlation, cache, provider):
+    args = {"o": org, "r": revision, "m": provider.space()}
     with db() as s:
         missing = s.one(
             """select 1 from master m where org=:o and revision=:r and not exists
@@ -29,7 +41,7 @@ def rank(org, revision, text, correlation, cache):
         try:
             usage = []
             with span(correlation, "embedding", usage):
-                vector = providers.embed(text, usage)
+                vector = provider.embed(text, usage)
         except providers.Unavailable:
             metadata["result"] = "unavailable"
             return None
@@ -42,6 +54,10 @@ def rank(org, revision, text, correlation, cache):
                 **args,
             )
         cache["vector"] = vector
+        cache["space"] = provider.space()
+        cache["classifier"] = (
+            settings.embedding_model if provider is providers else settings.local_embedding_model
+        )
         if not hits:
             return None
         metadata["confidence"] = hits[0]["score"]

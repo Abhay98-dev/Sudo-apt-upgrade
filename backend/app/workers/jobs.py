@@ -59,7 +59,9 @@ def publish():
             deliver.apply_async(
                 args=[str(e["id"])],
                 task_id=str(e["id"]),
-                queue="notifications" if e["kind"] in ("notify", "email") else "ai",
+                queue="notifications"
+                if e["kind"] in ("notify", "email", "simulated_delivery")
+                else "ai",
                 retry=False,
                 headers={"queued": time.time()},
             )
@@ -77,7 +79,7 @@ def notify(s, e):
 
     p = e["payload"]
     row = s.one(
-        "select language,intake->>'language' detected from grievances where org=:o and id=:i for share",
+        "select restricted,identity_hidden,language,intake->>'language' detected from grievances where org=:o and id=:i for share",
         o=e["org"],
         i=e["gid"],
     )
@@ -97,8 +99,21 @@ def notify(s, e):
         role=p.get("role"),
     )
 
-    if settings.smtp_host:
-        for r in recipients:
+    if row["restricted"] or row["identity_hidden"]:
+        return
+    for r in recipients:
+        if settings.simulation_gateway:
+            for channel in ("email", "whatsapp"):
+                emit(
+                    s,
+                    e["org"],
+                    e["gid"],
+                    "simulated_delivery",
+                    notification=e["id"],
+                    uid=r["uid"],
+                    channel=channel,
+                )
+        if settings.smtp_host:
             emit(s, e["org"], e["gid"], "email", uid=r["uid"])
 
 
@@ -276,6 +291,10 @@ def deliver(eid):
             from app.modules.dispatch import dispatch
 
             dispatch(event)
+        elif event["kind"] == "simulated_delivery":
+            from app.modules.dispatch import simulate_delivery
+
+            simulate_delivery(event)
         elif event["kind"] == "email":
             from app.modules.mail import mail
 

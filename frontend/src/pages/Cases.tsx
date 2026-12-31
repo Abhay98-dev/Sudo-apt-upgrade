@@ -601,8 +601,22 @@ export function InboxPage() {
                     <>
                       {t("Simulated email")} · {n.simulated.email_subject} ·{" "}
                       {n.simulated.email_body}
+                      {n.simulated.email_receipt && (
+                        <span>
+                          {" "}
+                          · {t("Simulator receipt")}{" "}
+                          {short(n.simulated.email_receipt)}
+                        </span>
+                      )}
                       <br />
                       {t("Simulated WhatsApp")} · {n.simulated.whatsapp_body}
+                      {n.simulated.whatsapp_receipt && (
+                        <span>
+                          {" "}
+                          · {t("Simulator receipt")}{" "}
+                          {short(n.simulated.whatsapp_receipt)}
+                        </span>
+                      )}
                     </>
                   ) : (
                     <>

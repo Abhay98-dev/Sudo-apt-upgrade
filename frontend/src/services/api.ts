@@ -103,7 +103,22 @@ export type Detail = Case & {
     event: string;
     created: string;
     actor_type: string;
-    details: { reason?: string; outcome?: string; trace?: string };
+    actor: string;
+    timestamp: string;
+    model?: string | null;
+    confidence?: number | null;
+    reasoning?: string | null;
+    details: {
+      reason?: string;
+      outcome?: string;
+      trace?: string;
+      category?: string;
+      policy?: number;
+      threshold?: number;
+      refs?: string[];
+      confidence_basis?: string;
+      embedding_model?: string;
+    };
   }[];
 };
 export type Registry = {
@@ -134,6 +149,8 @@ export type Notice = {
     email_subject?: string;
     email_body?: string;
     whatsapp_body?: string;
+    email_receipt?: string;
+    whatsapp_receipt?: string;
     email: string;
     WhatsApp: string;
     template: string;

@@ -333,11 +333,41 @@ export function Technical({ g, review }: { g: Detail; review?: Review }) {
             <h4>{t("Audit history")}</h4>
             {g.audit.map((a, i) => (
               <p key={i}>
-                {plain(a.actor_type)} · {plain(a.event.replaceAll(".", " "))} ·{" "}
-                {date(a.created)}
+                <strong>{a.actor}</strong> ·{" "}
+                {plain(a.event.replaceAll(".", " "))} ·{" "}
+                <time dateTime={a.timestamp}>{date(a.timestamp)}</time>
+                {a.actor === "AI_SYSTEM" && (
+                  <>
+                    <br />
+                    {t("Model")} · {a.model || "—"} · {t("Confidence")} ·{" "}
+                    {a.confidence == null
+                      ? "—"
+                      : (a.confidence * 100).toFixed(1) + "%"}
+                    {a.details?.confidence_basis &&
+                      " (" + t(a.details.confidence_basis) + ")"}
+                    {a.details?.threshold != null &&
+                      " · " +
+                        (100 * a.details.threshold).toFixed(0) +
+                        "% " +
+                        t("Threshold")}
+                    {a.details?.policy != null && (
+                      <>
+                        <br />
+                        {t("Policy version")} · {a.details.category} v
+                        {a.details.policy}
+                      </>
+                    )}
+                    {!!a.details?.refs?.length && (
+                      <>
+                        <br />
+                        {t("Historical references")} ·{" "}
+                        {a.details.refs.join(", ")}
+                      </>
+                    )}
+                  </>
+                )}
                 <br />
-                {a.details?.reason}{" "}
-                {a.details?.outcome && plain(a.details.outcome)}{" "}
+                {a.reasoning} {a.details?.outcome && plain(a.details.outcome)}{" "}
                 {a.details?.trace && <CopyID id={a.details.trace} />}
               </p>
             ))}

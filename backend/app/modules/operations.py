@@ -80,7 +80,7 @@ def analytics(s: DB, user: User, category: str = ""):
           from ai_runs a join outbox_events e on e.id=a.event join grievances g on g.org=e.org and g.id=e.gid
           cross join lateral jsonb_array_elements(a.usage) u(item)
           where e.org=:o and not g.restricted and not g.identity_hidden and a.created>=now()-interval '24 hours'
-          and u.item->>'provider' in ('gemini','embedding','fallback') group by 1 order by 1""",
+          and u.item->>'provider' in ('gemini','embedding','local_embedding','fallback') group by 1 order by 1""",
             o=user.org,
         ),
         "learning": s.one(

@@ -58,7 +58,7 @@ STEPS = ["understand", "memory", "duplicates", "policy", "predict", "authorize",
 
 def observation(name, state, result, final):
     """Describe one finished step. The telemetry module decides what may leave."""
-    e = result.get("evidence", {})
+    e = state.get("evidence", {}) if name == "gate" else result.get("evidence", {})
     plan = result.get("plan", {})
     restricted = bool(state.get("restricted") or result.get("restricted"))
     reason = final if name == "gate" else plan.get("reason") or result.get("reason")
@@ -70,6 +70,7 @@ def observation(name, state, result, final):
         "confidence": e.get("confidence"),
         "agreement": (e.get("score") or {}).get("agree"),
         "combined": (e.get("score") or {}).get("total"),
+        "threshold": settings.decision_threshold if e.get("score") else None,
         "review": result.get("outcome") == "review" if name == "gate" else bool(reason),
         "policy": e.get("policy"),
         "refs": [r["id"] for r in history],
@@ -129,11 +130,10 @@ def workflow(event, usage):
             master = rules(s, org)
             cached = (
                 s.one(
-                    "select embedding::text vec from drafts where org=:o and gid=:g and id=:i and embedding_model=:m",
+                    "select embedding::text vec,embedding_model from drafts where org=:o and gid=:g and id=:i and embedding is not null",
                     o=org,
                     g=gid,
                     i=correlation,
-                    m=providers.space(),
                 )
                 if g["intake"] and g["input_version"] == 1
                 else None
@@ -151,7 +151,11 @@ def workflow(event, usage):
         d = g["intake"]
         if d and d.get("category"):
             evidence.update(
-                category=d["category"], language=d["language"], confidence=d["confidence"]
+                category=d["category"],
+                language=d["language"],
+                confidence=d["confidence"],
+                classifier=d.get("classifier"),
+                method=d["method"],
             )
         if g["restricted"] or g["identity_hidden"] or sensitive(text):
             if (
@@ -211,6 +215,11 @@ def workflow(event, usage):
             with span(correlation, "classification", usage):
                 result = providers.analyze(mask(text), categories, usage)
                 summary_for_search = result.summary
+                evidence.update(
+                    classifier=usage[-1]["model"] if usage else None,
+                    confidence=result.confidence,
+                    method="provider",
+                )
         if result.sensitivity_flags or sensitive(result.summary) or result.category == "SENSITIVE":
             return {"restricted": True, "reason": "Sensitivity flag", "evidence": evidence}
         evidence.update(
@@ -230,25 +239,43 @@ def workflow(event, usage):
         elif kinds and not master:
             # Here a model chose the category from this text, so a person confirms it.
             reason = "Complaint contains an instruction to the system"
+        model = providers.space()
+        primary_cache = cached and cached["embedding_model"] == model
         try:
             with span(correlation, "embedding", usage) as measurement:
                 vector = (
                     json.loads(cached["vec"])
-                    if cached
+                    if primary_cache
                     else providers.embed(mask(summary_for_search), usage)
                 )
-                if cached:
+                if primary_cache:
                     measurement["result"] = "reused"
         except providers.Unavailable:
-            vector = []
-            reason = reason or "Semantic lookup unavailable"
+            from app.ai.embedding_backup import recover
+
+            try:
+                if not master:
+                    raise providers.Unavailable("No catalog")
+                with span(correlation, "embedding", usage) as measurement:
+                    vector, model = recover(
+                        org, d["revision"], mask(summary_for_search), usage, cached
+                    )
+                    measurement["result"] = "reused" if model == providers.space() else "ok"
+                    measurement["model"] = (
+                        settings.embedding_model
+                        if model == providers.space()
+                        else settings.local_embedding_model
+                    )
+            except providers.Unavailable:
+                vector = []
+                reason = reason or "Semantic lookup unavailable"
         return {
             "reason": reason,
             "evidence": evidence,
             "category": result.category,
             "priority": result.severity,
             "vector": vector,
-            "model": providers.space(),
+            "model": model,
         }
 
     def context(state):

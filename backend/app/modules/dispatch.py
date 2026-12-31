@@ -4,6 +4,7 @@ Settings only accept a loopback address or an approved HTTPS host as DISPATCH_UR
 """
 
 import json
+import re
 import secrets
 import ssl
 from typing import Literal
@@ -134,17 +135,18 @@ def dispatch(event):
             if g["restricted"] or g["identity_hidden"]:
                 trace["result"] = "suppressed"
                 check(False, "Suppressed restricted dispatch", 403)
-        with department_client() as client, spent("external"):
-            r = client.post(
-                settings.dispatch_url,
-                headers={
-                    "Authorization": "Bearer " + settings.mock_token,
-                    "Idempotency-Key": str(event["id"]),
-                },
-                json=data.model_dump(mode="json"),
+        url = settings.dispatch_url
+        if settings.dispatch_by_channel:
+            check(re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", data.channel), "Invalid channel ID")
+            url = url.rstrip("/") + "/" + data.channel
+        post_receipt(url, event["id"], data.model_dump(mode="json"))
+        # An external workflow cannot write our local receipt table.
+        with db.begin() as s:
+            s.run(
+                "insert into mock_receipts(id,body) values(:i,cast(:b as jsonb)) on conflict do nothing",
+                i=event["id"],
+                b=data.model_dump_json(),
             )
-            r.raise_for_status()
-            check(Receipt.model_validate(r.json()).id == event["id"], "Receipt mismatch")
 
 
 @router.get("/api/v1/deliveries")
@@ -156,3 +158,64 @@ def deliveries(s: DB, user: User):
     where e.org=:o and e.kind='department' and not g.restricted and not g.identity_hidden order by e.created desc limit 50""",
         o=user.org,
     )
+
+
+def simulate_delivery(event):
+    """Deliver to the separate demo receiver, with no names, addresses or case text."""
+    from hashlib import sha256
+
+    check(
+        settings.simulation_gateway and len(settings.mock_token) >= 24,
+        "Demo receiver disabled",
+        503,
+    )
+    p = event["payload"]
+    channel = p["channel"]
+    check(channel in ("email", "whatsapp"), "Unknown demo channel")
+    with db() as s:
+        row = s.one(
+            """select n.simulated,g.trace_id from notifications n
+          join grievances g on g.org=n.org and g.id=n.gid
+          join organization_memberships m on m.org=n.org and m.uid=n.uid
+          where n.org=:o and n.event=:e and n.uid=:u and n.gid=:g
+          and m.active and not g.restricted and not g.identity_hidden
+          and (g.citizen=n.uid or g.officer=n.uid or m.role='reviewer')""",
+            o=event["org"],
+            g=event["gid"],
+            e=p["notification"],
+            u=p["uid"],
+        )
+    if not row or not row["simulated"]:
+        return
+    with span(row["trace_id"], "notifications"):
+        post_receipt(
+            "http://127.0.0.1:8011/notifications/" + channel,
+            event["id"],
+            {
+                "channel": channel,
+                "mailbox": sha256(f"{event['org']}:{p['uid']}".encode()).hexdigest()[:32],
+                "body": row["simulated"][channel + "_body"],
+            },
+        )
+
+        with db.begin() as s:
+            s.run(
+                """update notifications set simulated=simulated || cast(:receipt as jsonb)
+                where org=:o and gid=:g and uid=:u and event=:e and simulated is not null""",
+                o=event["org"],
+                g=event["gid"],
+                u=p["uid"],
+                e=p["notification"],
+                receipt=json.dumps({channel + "_receipt": str(event["id"])}),
+            )
+
+
+def post_receipt(url, key, payload):
+    with department_client() as client, spent("external"):
+        r = client.post(
+            url,
+            headers={"Authorization": "Bearer " + settings.mock_token, "Idempotency-Key": str(key)},
+            json=payload,
+        )
+        r.raise_for_status()
+        check(Receipt.model_validate(r.json()).id == key, "Receipt mismatch")

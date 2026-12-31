@@ -143,6 +143,20 @@ def submit(s, user, body, key, draft=None):
             check(body.transcript_confirmed, "Confirm the transcript", 422)
     s.run("insert into idempotency_keys values(:o,:u,:key,:h,:i)", o=o, u=u, key=key, h=h, i=i)
     history(s, g, u)
+    if analysis.get("classifier") and analysis.get("method") in ("provider", "semantic"):
+        audit(
+            s,
+            o,
+            i,
+            "intake.classified",
+            decision_actor="AI_SYSTEM",
+            agent="intake",
+            model=analysis["classifier"],
+            confidence=analysis["confidence"],
+            reason="Confirmed draft classification by " + analysis["method"],
+            category=None if restricted else analysis.get("category"),
+            trace=g["trace_id"],
+        )
     if analysis.get("category"):
         from app.catalog import rules
         from app.modules.live_policy import bind
@@ -272,7 +286,7 @@ def detail(s, user, gid):
         )
     if user.role in ("admin", "reviewer"):
         data["audit"] = s.rows(
-            "select event,actor_type,created,details from audit_logs where org=:o and target=:g order by id desc limit 30",
+            "select event,actor,actor_type,model,confidence,timestamp,reasoning,created,details from decision_audit where org=:o and target=:g order by id desc limit 30",
             o=user.org,
             g=gid,
         )

@@ -1,4 +1,10 @@
 export const portalWords: Record<string, [string, string]> = {
+  Model: ["मॉडल", "मॉडेल"],
+  Confidence: ["विश्वास स्तर", "विश्वास पातळी"],
+  Threshold: ["न्यूनतम सीमा", "किमान पातळी"],
+  "Simulator receipt": ["परीक्षण प्राप्ति रसीद", "चाचणी पावती"],
+  combined: ["संयुक्त", "एकत्रित"],
+  classification: ["वर्गीकरण", "वर्गीकरण"],
   "Repair photos awaiting review": [
     "जाँच के लिए मरम्मत की तस्वीरें",
     "तपासणीसाठी दुरुस्तीचे फोटो",

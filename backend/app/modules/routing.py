@@ -1,6 +1,7 @@
 import json
 
 from app.core.config import settings
+from app.modules.answers import verified_answer
 from app.modules.cases import transition
 from app.modules.common import audit, check, lock, read_master
 from app.modules.confidence import blend, enough, neighbours
@@ -255,13 +256,7 @@ def assign(s, g, route, actor=None, vector=None, model="", reviewed=False, appro
                     and settings.auto_resolution
                     and route.category in settings.information_categories
                     and catalog.get(route.category, {}).get("auto_resolution_allowed")
-                    and s.one(
-                        "select 1 from verified_answers where org=:o and gid=:i and category=:c and version=:v and input_version=1 and source='authorized_status_lookup' and length(trim(answer))>0",
-                        o=o,
-                        i=i,
-                        c=route.category,
-                        v=p["version"],
-                    )
+                    and verified_answer(s, g, route.category, p["version"])
                 )
                 check(
                     lookup or (point and not candidates(s, g, p)),
