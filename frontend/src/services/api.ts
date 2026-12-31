@@ -1,6 +1,10 @@
 import type { Policy } from "../components/PolicyDetails";
 import { createClient } from "@supabase/supabase-js";
 import { QueryClient, useQuery } from "@tanstack/react-query";
+import i18n from "i18next";
+// The language a consent notice was shown in; the consent record keeps it.
+export const tongue = () =>
+  ["hi", "mr"].includes(i18n.language) ? i18n.language : "en";
 export const cache = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true } },
 });
@@ -258,6 +262,7 @@ export async function upload(file: Blob, consent = false) {
     mime: file.type.split(";")[0],
     size: file.size,
     consent,
+    language: tongue(),
   });
   await api("uploads/" + id, file);
   return id;

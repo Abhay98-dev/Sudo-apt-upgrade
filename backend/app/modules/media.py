@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.metrics import spent
 from app.modules.cases import get
 from app.modules.common import check, emit, lock
+from app.modules.privacy import note
 from app.modules.schemas import Input
 
 router = APIRouter(prefix="/api/v1/uploads")
@@ -21,6 +22,8 @@ class Upload(Input):
     mime: Literal["image/jpeg", "image/png", "audio/webm", "audio/ogg"]
     size: int = Field(gt=0, le=8_000_000)
     consent: bool = False
+    # The language the consent was given in, kept with the consent ledger row.
+    language: Literal["en", "hi", "mr"] = "en"
 
 
 def storage(method, path, **kwargs):
@@ -87,8 +90,10 @@ def ticket(s: DB, user: User, body: Upload):
         o=user.org,
         u=user.uid,
         i=i,
-        **body.model_dump(),
+        **body.model_dump(exclude={"language"}),
     )
+    if body.consent and body.mime.startswith("audio"):
+        note(s, user.org, user.uid, "voice_transcription", True, body.language, reference=i)
     s.commit()
     return {"id": i, "expires_in": 300}
 

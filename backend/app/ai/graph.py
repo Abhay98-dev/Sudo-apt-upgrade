@@ -182,7 +182,7 @@ def workflow(event, usage):
             m = master[d["category"]]
             if m["identity_hiding"] or m["sensitive"]:
                 return {"restricted": True, "reason": "Protected policy", "evidence": evidence}
-            from app.ai.intake import DUMPED_WASTE, clean
+            from app.ai.intake import DUMPED_WASTE, clean, named
 
             summary = clean(text)[:600] or "Unknown"
             # The curated descriptions are English. Keep the original Marathi
@@ -199,6 +199,9 @@ def workflow(event, usage):
                     else "Garbage has been dumped."
                 )
                 summary_for_search = f"{translation} {summary}"
+            elif d["method"] == "local" and named(summary, m["subcategory"]):
+                # Marathi or Hindi in Latin letters: lead the query with the service it means.
+                summary_for_search = f"{m['subcategory']}. {summary}"
             result = providers.Analysis(
                 language=d["language"],
                 summary=summary,

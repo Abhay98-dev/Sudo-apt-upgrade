@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     whatsapp_interactive: bool = True
     # Approved Twilio Content Template for updates sent outside the 24-hour reply window.
     twilio_update_content_sid: str = ""
+    # Shown to citizens on "My data & privacy" as the person to contact about their data.
+    grievance_officer_name: str = "District Grievance Officer"
+    grievance_officer_contact: str = ""
     provider_timeout: float = Field(12, gt=0, le=60)
     gemini_read_timeout: float = Field(22, gt=0, le=40)
     ai_request_rpm: int = Field(30, ge=1, le=600)

@@ -1,9 +1,11 @@
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
 
 from app.core.auth import DB, User
 from app.modules.common import check
+from app.modules.privacy import record
 from app.modules.registry import officers
 
 router = APIRouter(prefix="/api/v1")
@@ -177,7 +179,15 @@ def preferences(s: DB, user: User):
 
 
 @router.post("/preferences")
-def update(s: DB, user: User, email: bool):
-    s.run("update users set email_opt_in=:e where id=:u", u=user.uid, e=email)
+def update(s: DB, user: User, email: bool, language: Literal["en", "hi", "mr"] = "en"):
+    changed = s.one(
+        """update users set email_opt_in=cast(:e as boolean)
+        where id=:u and email_opt_in is distinct from cast(:e as boolean) returning id""",
+        u=user.uid,
+        e=email,
+    )
+    if changed:
+        # The switch and its ledger row commit together: no consent change without a record.
+        record(s, user.org, user.uid, "email_updates", email, language, was=not email)
     s.commit()
     return {"saved": True}
