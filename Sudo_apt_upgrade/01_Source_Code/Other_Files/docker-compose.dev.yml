@@ -1,0 +1,29 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: ["broker:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  test-db:
+    profiles: ["test"]
+    build:
+      context: infrastructure
+      dockerfile: Dockerfile.test-db
+    ports: ["127.0.0.1:55439:5432"]
+    environment:
+      POSTGRES_DB: civic_test
+      POSTGRES_USER: civic_test
+      POSTGRES_PASSWORD: ${TEST_PASSWORD:-local-fixture}
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U civic_test -d civic_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+volumes:
+  broker:

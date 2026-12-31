@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1460" viewBox="0 0 1200 1460">
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerHeight="5" markerWidth="5" orient="auto-start-reverse"><path fill="#087869" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect width="1200" height="1460" fill="#f4f7f4"/>
+<rect x="0" y="0" width="1200" height="145" rx="0" fill="#103546"/>
+<text x="48" y="44" fill="#8be1ca" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="2" font-size="20" text-anchor="start">CIVICAI     /     SYSTEM ARCHITECTURE</text>
+<text x="48" y="105" fill="#ffffff" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="47" text-anchor="start">How a report becomes a work order</text>
+<text x="48" y="191" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="2" font-size="18" text-anchor="start">01    INTAKE   /   TWO ENTRY POINTS</text>
+<rect x="48" y="211" width="532" height="122" rx="17" fill="#ffffff"/>
+<text x="72" y="250" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">Web portal  ·  React + TypeScript</text>
+<text x="72" y="284" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Citizen, reviewer, officer and administrator</text>
+<text x="72" y="312" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Supabase session  →  JWT verification</text>
+<rect x="620" y="211" width="532" height="122" rx="17" fill="#ffffff"/>
+<text x="644" y="250" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">WhatsApp  ·  Twilio</text>
+<text x="644" y="284" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Signed POST  →  Redis  →  Celery conversation</text>
+<text x="644" y="312" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Text, media, location and confirmation</text>
+<path d="M314 333 V372" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<path d="M886 333 V372" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="48" y="374" width="1104" height="109" rx="17" fill="#087869"/>
+<text x="74" y="416" fill="#ffffff" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="30" text-anchor="start">FastAPI   /   shared grievance workflow</text>
+<text x="74" y="455" fill="#ffffff" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="23" text-anchor="start">Identity and scope checks   •   intake agent   •   versioned draft   •   explicit confirmation</text>
+<path d="M314 483 V523" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="48" y="525" width="1104" height="139" rx="17" fill="#103546"/>
+<text x="74" y="568" fill="#ffffff" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="30" text-anchor="start">PostgreSQL   /   durable case record</text>
+<text x="74" y="605" fill="#ffffff" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="23" text-anchor="start">A single transaction stores the grievance and pending work in the outbox.</text>
+<text x="74" y="640" fill="#9ee1d1" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="21" text-anchor="start">pgvector history     •     PostGIS locations     •     policy versions     •     audit and checkpoints</text>
+<path d="M223 664 V735" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<text x="48" y="709" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="2" font-size="18" text-anchor="start"></text>
+<text x="274" y="706" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="2" font-size="18" text-anchor="start">02    BACKGROUND PROCESSING</text>
+<rect x="48" y="737" width="350" height="102" rx="17" fill="#ffffff"/>
+<text x="72" y="776" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">Outbox publisher</text>
+<text x="72" y="810" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Claims due event IDs</text>
+<rect x="425" y="737" width="338" height="102" rx="17" fill="#d9eee7"/>
+<text x="449" y="776" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">Redis broker</text>
+<text x="449" y="810" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Routes jobs to queues</text>
+<rect x="790" y="737" width="362" height="102" rx="17" fill="#ffffff"/>
+<text x="814" y="776" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">Celery Beat</text>
+<text x="814" y="810" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Deadlines and reminders</text>
+<path d="M398 788 H423" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<path d="M790 788 H765" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<path d="M594 839 V881" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="48" y="883" width="1104" height="226" rx="17" fill="#d9eee7"/>
+<text x="74" y="927" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="30" text-anchor="start">Celery workers   /   LangGraph decisions</text>
+<text x="74" y="963" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="22" text-anchor="start">AI, maintenance and notification queues   •   leases, retries and duplicate checks</text>
+<rect x="73" y="989" width="190" height="93" rx="11" fill="#ffffff"/>
+<text x="168" y="1025" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="23" text-anchor="middle">Case</text>
+<text x="168" y="1055" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="22" text-anchor="middle">memory</text>
+<path d="M263 1036 h23" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="288" y="989" width="190" height="93" rx="11" fill="#ffffff"/>
+<text x="383" y="1025" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="23" text-anchor="middle">Duplicate</text>
+<text x="383" y="1055" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="22" text-anchor="middle">intelligence</text>
+<path d="M478 1036 h23" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="503" y="989" width="190" height="93" rx="11" fill="#ffffff"/>
+<text x="598" y="1025" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="23" text-anchor="middle">Decision</text>
+<text x="598" y="1055" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="22" text-anchor="middle">policy</text>
+<path d="M693 1036 h23" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="718" y="989" width="190" height="93" rx="11" fill="#ffffff"/>
+<text x="813" y="1025" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="23" text-anchor="middle">Predictive</text>
+<text x="813" y="1055" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="22" text-anchor="middle">intelligence</text>
+<path d="M908 1036 h23" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="933" y="989" width="190" height="93" rx="11" fill="#ffffff"/>
+<text x="1028" y="1025" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="0" font-size="23" text-anchor="middle">Action</text>
+<text x="1028" y="1055" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="22" text-anchor="middle">execution</text>
+<path d="M1152 978 H1176 V596 H1154" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<path d="M600 1109 V1177" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<path d="M600 1143 H220 V1177" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<path d="M600 1143 H980 V1177" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="none"/>
+<rect x="48" y="1179" width="354" height="124" rx="17" fill="#fceaca"/>
+<text x="72" y="1218" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">Review queue</text>
+<text x="72" y="1252" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Uncertain or protected</text>
+<text x="72" y="1280" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Reviewer can resume</text>
+<rect x="423" y="1179" width="354" height="124" rx="17" fill="#ffffff"/>
+<text x="447" y="1218" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">Field operations</text>
+<text x="447" y="1252" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Officer tasks, evidence</text>
+<text x="447" y="1280" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">and work order dispatch</text>
+<rect x="798" y="1179" width="354" height="124" rx="17" fill="#ffffff"/>
+<text x="822" y="1218" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="26" text-anchor="start">Citizen updates</text>
+<text x="822" y="1252" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Inbox, optional email</text>
+<text x="822" y="1280" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">and Twilio WhatsApp</text>
+<path d="M48 1242 H23 V428 H46" fill="none" marker-end="url(#tip)" stroke="#087869" stroke-linejoin="round" stroke-width="4" stroke-dasharray="9 7"/>
+<text x="48" y="1351" fill="#087869" font-family="Lato,Arial,sans-serif" font-weight="900" letter-spacing="2" font-size="18" text-anchor="start">03    FEEDBACK AND OVERSIGHT</text>
+<text x="48" y="1392" fill="#103546" font-family="Lato,Arial,sans-serif" font-weight="700" letter-spacing="0" font-size="22" text-anchor="start">Review, disputes and feedback return through the API. Workers persist outcomes to PostgreSQL.</text>
+<text x="48" y="1427" fill="#405e67" font-family="Lato,Arial,sans-serif" font-weight="500" letter-spacing="0" font-size="21" text-anchor="start">Private media uses Supabase Storage. Optional Langfuse traces contain filtered measurements.</text>
+</svg>

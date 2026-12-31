@@ -1,0 +1,84 @@
+{"id": "1f36d97f-7e8c-550b-8728-fc47962aff26", "category": "ROADS", "description": "Deep pothole · Market", "outcome": "Resurfaced asphalt", "hours": 8, "source": "SYNTHETIC"}
+{"id": "25c7c9fc-2337-5a22-9a9b-557ea2455d2d", "category": "ROADS", "description": "रास्ते में गड्ढा · Market", "outcome": "Resurfaced asphalt", "hours": 15, "source": "SYNTHETIC"}
+{"id": "e752dd10-f5dd-59d1-9d84-7d1d8d73d80d", "category": "ROADS", "description": "रस्त्यात खड्डा · Market", "outcome": "Resurfaced asphalt", "hours": 22, "source": "SYNTHETIC"}
+{"id": "41f96ad3-bc80-5711-9c68-a072b0d496b6", "category": "ROADS", "description": "Deep pothole · Station", "outcome": "Resurfaced asphalt", "hours": 29, "source": "SYNTHETIC"}
+{"id": "ca404cc1-22fd-5eb5-be75-54bc199f15ee", "category": "ROADS", "description": "रास्ते में गड्ढा · Station", "outcome": "Resurfaced asphalt", "hours": 36, "source": "SYNTHETIC"}
+{"id": "07715992-4a16-58a4-9739-db8fa8ada6e6", "category": "ROADS", "description": "रस्त्यात खड्डा · Station", "outcome": "Resurfaced asphalt", "hours": 43, "source": "SYNTHETIC"}
+{"id": "c1cf4f7e-c14e-5d4a-a760-a495545fc696", "category": "ROADS", "description": "Deep pothole · School", "outcome": "Resurfaced asphalt", "hours": 50, "source": "SYNTHETIC"}
+{"id": "d20470b7-dcc2-5402-93cf-a5246ebafb97", "category": "ROADS", "description": "रास्ते में गड्ढा · School", "outcome": "Resurfaced asphalt", "hours": 57, "source": "SYNTHETIC"}
+{"id": "046a0111-dab7-5883-867c-4f1ec9eea8d9", "category": "ROADS", "description": "रस्त्यात खड्डा · School", "outcome": "Resurfaced asphalt", "hours": 64, "source": "SYNTHETIC"}
+{"id": "4c4c4e2f-4fd1-5ae2-8b2e-2e987a9129ae", "category": "ROADS", "description": "Deep pothole · Park", "outcome": "Resurfaced asphalt", "hours": 71, "source": "SYNTHETIC"}
+{"id": "b6a0d4e9-fd16-58d8-969f-ede0487455fe", "category": "ROADS", "description": "रास्ते में गड्ढा · Park", "outcome": "Resurfaced asphalt", "hours": 13, "source": "SYNTHETIC"}
+{"id": "856f2c4b-1bc3-5bb3-893d-f702bbc4e419", "category": "ROADS", "description": "रस्त्यात खड्डा · Park", "outcome": "Resurfaced asphalt", "hours": 20, "source": "SYNTHETIC"}
+{"id": "a2a4c10c-6c47-5df4-a4ef-6272960f92d0", "category": "WATER", "description": "Leaking water pipe · Market", "outcome": "Replaced valve", "hours": 8, "source": "SYNTHETIC"}
+{"id": "5de6e61e-8de5-52bd-8e9c-0aeda1500628", "category": "WATER", "description": "पानी का पाइप फूटा · Market", "outcome": "Replaced valve", "hours": 15, "source": "SYNTHETIC"}
+{"id": "35ebfeaf-9df0-5b8d-8a07-7c6efbf54e94", "category": "WATER", "description": "पाणी गळते · Market", "outcome": "Replaced valve", "hours": 22, "source": "SYNTHETIC"}
+{"id": "a01e57b2-9bdf-574e-8a47-fa7ea28a1901", "category": "WATER", "description": "Leaking water pipe · Station", "outcome": "Replaced valve", "hours": 29, "source": "SYNTHETIC"}
+{"id": "e9a1697e-c7ad-582b-a7f8-1a1bae5638ac", "category": "WATER", "description": "पानी का पाइप फूटा · Station", "outcome": "Replaced valve", "hours": 36, "source": "SYNTHETIC"}
+{"id": "ee5fa4ef-9c06-54d7-b0cf-7d5660370052", "category": "WATER", "description": "पाणी गळते · Station", "outcome": "Replaced valve", "hours": 43, "source": "SYNTHETIC"}
+{"id": "07b659e1-a04f-5b28-81fa-83092106c467", "category": "WATER", "description": "Leaking water pipe · School", "outcome": "Replaced valve", "hours": 50, "source": "SYNTHETIC"}
+{"id": "c477d9fb-2ed4-5ae1-ae4f-52d8d570ee3d", "category": "WATER", "description": "पानी का पाइप फूटा · School", "outcome": "Replaced valve", "hours": 57, "source": "SYNTHETIC"}
+{"id": "ee8aacbc-2800-53e6-9c97-c82a84d703a9", "category": "WATER", "description": "पाणी गळते · School", "outcome": "Replaced valve", "hours": 64, "source": "SYNTHETIC"}
+{"id": "cb66c0e7-0ebf-5e59-b629-274672b6c8b0", "category": "WATER", "description": "Leaking water pipe · Park", "outcome": "Replaced valve", "hours": 71, "source": "SYNTHETIC"}
+{"id": "caf32f29-1075-5068-b236-f3e7a61b3c6e", "category": "WATER", "description": "पानी का पाइप फूटा · Park", "outcome": "Replaced valve", "hours": 13, "source": "SYNTHETIC"}
+{"id": "e5a057d0-b14d-582d-9903-8a670bc0a717", "category": "WATER", "description": "पाणी गळते · Park", "outcome": "Replaced valve", "hours": 20, "source": "SYNTHETIC"}
+{"id": "95049abc-e828-5f6e-b95c-3d179bbf8cf9", "category": "GARBAGE", "description": "Uncollected waste · Market", "outcome": "Cleared bins", "hours": 8, "source": "SYNTHETIC"}
+{"id": "04857940-7baf-58b4-84ba-c2be8c3d243d", "category": "GARBAGE", "description": "कचरा नहीं उठाया · Market", "outcome": "Cleared bins", "hours": 15, "source": "SYNTHETIC"}
+{"id": "d56e2355-23c9-5551-8a98-5c2db8b8fedd", "category": "GARBAGE", "description": "कचरा साचला · Market", "outcome": "Cleared bins", "hours": 22, "source": "SYNTHETIC"}
+{"id": "33271ad4-212c-559a-bb2a-42b32f220a0f", "category": "GARBAGE", "description": "Uncollected waste · Station", "outcome": "Cleared bins", "hours": 29, "source": "SYNTHETIC"}
+{"id": "a1c6b45d-7524-54f2-aa65-26d4ef483ea5", "category": "GARBAGE", "description": "कचरा नहीं उठाया · Station", "outcome": "Cleared bins", "hours": 36, "source": "SYNTHETIC"}
+{"id": "f6c0c478-c2a6-5846-9a65-474737fb1514", "category": "GARBAGE", "description": "कचरा साचला · Station", "outcome": "Cleared bins", "hours": 43, "source": "SYNTHETIC"}
+{"id": "f8412a4d-91d5-5a80-b4d8-542eafeab0a1", "category": "GARBAGE", "description": "Uncollected waste · School", "outcome": "Cleared bins", "hours": 50, "source": "SYNTHETIC"}
+{"id": "8406c72e-5ed5-5711-b42b-69ee481ec18a", "category": "GARBAGE", "description": "कचरा नहीं उठाया · School", "outcome": "Cleared bins", "hours": 57, "source": "SYNTHETIC"}
+{"id": "17c6dd49-7e09-5cc0-aa1c-5b75057beb33", "category": "GARBAGE", "description": "कचरा साचला · School", "outcome": "Cleared bins", "hours": 64, "source": "SYNTHETIC"}
+{"id": "1e94c68f-4773-5978-b7d3-ae0aed8fc65a", "category": "GARBAGE", "description": "Uncollected waste · Park", "outcome": "Cleared bins", "hours": 71, "source": "SYNTHETIC"}
+{"id": "a89d9472-1422-501d-8bfb-9d9ffac0d7f8", "category": "GARBAGE", "description": "कचरा नहीं उठाया · Park", "outcome": "Cleared bins", "hours": 13, "source": "SYNTHETIC"}
+{"id": "9be3119a-70a1-5fef-897d-521916a4d674", "category": "GARBAGE", "description": "कचरा साचला · Park", "outcome": "Cleared bins", "hours": 20, "source": "SYNTHETIC"}
+{"id": "58ead35e-53b6-5b49-a79f-0a8a4dfede75", "category": "DRAINAGE", "description": "Sewer blocked · Market", "outcome": "Cleared blockage", "hours": 8, "source": "SYNTHETIC"}
+{"id": "d5d6d27a-3b1b-5fad-840c-adcf171967d6", "category": "DRAINAGE", "description": "नाली बंद · Market", "outcome": "Cleared blockage", "hours": 15, "source": "SYNTHETIC"}
+{"id": "050ecca3-042f-59ac-9887-679974704090", "category": "DRAINAGE", "description": "गटार तुंबले · Market", "outcome": "Cleared blockage", "hours": 22, "source": "SYNTHETIC"}
+{"id": "99ab5f8d-9412-5205-a4d4-401e2460d84d", "category": "DRAINAGE", "description": "Sewer blocked · Station", "outcome": "Cleared blockage", "hours": 29, "source": "SYNTHETIC"}
+{"id": "c9974757-3e44-5114-9e3e-87b6102c6c81", "category": "DRAINAGE", "description": "नाली बंद · Station", "outcome": "Cleared blockage", "hours": 36, "source": "SYNTHETIC"}
+{"id": "b5e4505f-ce66-560b-a630-b6a6ca6dfaf0", "category": "DRAINAGE", "description": "गटार तुंबले · Station", "outcome": "Cleared blockage", "hours": 43, "source": "SYNTHETIC"}
+{"id": "baba69a6-6f0e-5a1d-987d-54006f855330", "category": "DRAINAGE", "description": "Sewer blocked · School", "outcome": "Cleared blockage", "hours": 50, "source": "SYNTHETIC"}
+{"id": "37672f43-7f2e-536f-a226-81927e6d60d3", "category": "DRAINAGE", "description": "नाली बंद · School", "outcome": "Cleared blockage", "hours": 57, "source": "SYNTHETIC"}
+{"id": "23d9b7a0-daec-554e-962b-03ba36742b9d", "category": "DRAINAGE", "description": "गटार तुंबले · School", "outcome": "Cleared blockage", "hours": 64, "source": "SYNTHETIC"}
+{"id": "a7bd1837-48d0-58d6-9128-117523f70c56", "category": "DRAINAGE", "description": "Sewer blocked · Park", "outcome": "Cleared blockage", "hours": 71, "source": "SYNTHETIC"}
+{"id": "d7ad9f1a-6500-550c-bb19-5610e0de5719", "category": "DRAINAGE", "description": "नाली बंद · Park", "outcome": "Cleared blockage", "hours": 13, "source": "SYNTHETIC"}
+{"id": "b6750b6f-feff-537e-b8a2-1cd835daf2df", "category": "DRAINAGE", "description": "गटार तुंबले · Park", "outcome": "Cleared blockage", "hours": 20, "source": "SYNTHETIC"}
+{"id": "5c028738-775b-5f54-820e-ea3f8dd5a944", "category": "ELECTRICITY", "description": "Streetlight flickers · Market", "outcome": "Replaced lamp", "hours": 8, "source": "SYNTHETIC"}
+{"id": "fb53f9b9-0ff0-51dc-81c1-77ec60c6a6e2", "category": "ELECTRICITY", "description": "बत्ती खराब · Market", "outcome": "Replaced lamp", "hours": 15, "source": "SYNTHETIC"}
+{"id": "fa7f1929-7021-5a5e-a7cf-c819fdc84891", "category": "ELECTRICITY", "description": "दिवा बंद · Market", "outcome": "Replaced lamp", "hours": 22, "source": "SYNTHETIC"}
+{"id": "f3c03b94-7769-52c3-9790-bc3ca96215ab", "category": "ELECTRICITY", "description": "Streetlight flickers · Station", "outcome": "Replaced lamp", "hours": 29, "source": "SYNTHETIC"}
+{"id": "6cae963a-dc2b-5b9b-8126-9f30cb04330d", "category": "ELECTRICITY", "description": "बत्ती खराब · Station", "outcome": "Replaced lamp", "hours": 36, "source": "SYNTHETIC"}
+{"id": "56f39107-d818-53fc-b9eb-83ae09f50f34", "category": "ELECTRICITY", "description": "दिवा बंद · Station", "outcome": "Replaced lamp", "hours": 43, "source": "SYNTHETIC"}
+{"id": "2a15d2d0-b1bf-597f-8c52-7e62fd1f140f", "category": "ELECTRICITY", "description": "Streetlight flickers · School", "outcome": "Replaced lamp", "hours": 50, "source": "SYNTHETIC"}
+{"id": "5a42b3d1-f8f0-5879-8517-c249844ce00f", "category": "ELECTRICITY", "description": "बत्ती खराब · School", "outcome": "Replaced lamp", "hours": 57, "source": "SYNTHETIC"}
+{"id": "a180ffd3-e7d5-5e1a-80b9-502aa2ca3e7f", "category": "ELECTRICITY", "description": "दिवा बंद · School", "outcome": "Replaced lamp", "hours": 64, "source": "SYNTHETIC"}
+{"id": "e551d5ee-2b9b-5c40-9f1f-f28b2bdc7ce0", "category": "ELECTRICITY", "description": "Streetlight flickers · Park", "outcome": "Replaced lamp", "hours": 71, "source": "SYNTHETIC"}
+{"id": "4689bfd5-0efe-5a12-a188-7b2d11bbe229", "category": "ELECTRICITY", "description": "बत्ती खराब · Park", "outcome": "Replaced lamp", "hours": 13, "source": "SYNTHETIC"}
+{"id": "36895358-e730-5476-815d-8225a0c8f25d", "category": "ELECTRICITY", "description": "दिवा बंद · Park", "outcome": "Replaced lamp", "hours": 20, "source": "SYNTHETIC"}
+{"id": "6a93caac-e64c-599d-81a3-58c2cbed8947", "category": "CAMPUS", "description": "Broken lab benches · Market", "outcome": "Repaired furniture", "hours": 8, "source": "SYNTHETIC"}
+{"id": "1f4e59f7-6e67-5ab1-a8ca-7b6c829e41fd", "category": "CAMPUS", "description": "मेज टूटी · Market", "outcome": "Repaired furniture", "hours": 15, "source": "SYNTHETIC"}
+{"id": "76f7b86a-10fb-550c-8559-3407168e1ff7", "category": "CAMPUS", "description": "बाक तुटले · Market", "outcome": "Repaired furniture", "hours": 22, "source": "SYNTHETIC"}
+{"id": "27d9a18e-3ecf-5fbb-a322-a49cff8e122e", "category": "CAMPUS", "description": "Broken lab benches · Station", "outcome": "Repaired furniture", "hours": 29, "source": "SYNTHETIC"}
+{"id": "6f4f16e4-be74-5034-800c-869f03fa7133", "category": "CAMPUS", "description": "मेज टूटी · Station", "outcome": "Repaired furniture", "hours": 36, "source": "SYNTHETIC"}
+{"id": "62350825-e019-5c5c-aa7b-74547e9ab7cf", "category": "CAMPUS", "description": "बाक तुटले · Station", "outcome": "Repaired furniture", "hours": 43, "source": "SYNTHETIC"}
+{"id": "06e1a595-fc41-5544-95b5-4836ba9edb86", "category": "CAMPUS", "description": "Broken lab benches · School", "outcome": "Repaired furniture", "hours": 50, "source": "SYNTHETIC"}
+{"id": "ac6ea35a-cfc1-5fe2-b149-c44c41d699ba", "category": "CAMPUS", "description": "मेज टूटी · School", "outcome": "Repaired furniture", "hours": 57, "source": "SYNTHETIC"}
+{"id": "b53fe13b-93b9-5926-a26d-9d3a48743422", "category": "CAMPUS", "description": "बाक तुटले · School", "outcome": "Repaired furniture", "hours": 64, "source": "SYNTHETIC"}
+{"id": "3aa4c69a-5905-5821-8226-d9e0ba8ef4ab", "category": "CAMPUS", "description": "Broken lab benches · Park", "outcome": "Repaired furniture", "hours": 71, "source": "SYNTHETIC"}
+{"id": "21872d1c-67f2-5a7a-adbb-88c7efce9cd0", "category": "CAMPUS", "description": "मेज टूटी · Park", "outcome": "Repaired furniture", "hours": 13, "source": "SYNTHETIC"}
+{"id": "17820a7c-4858-550a-aa9a-14b1fb9dddc0", "category": "CAMPUS", "description": "बाक तुटले · Park", "outcome": "Repaired furniture", "hours": 20, "source": "SYNTHETIC"}
+{"id": "3a56478c-ef48-53f8-91d9-657ebea6867a", "category": "ADMIN", "description": "Certificate delayed · Market", "outcome": "Issued copy", "hours": 8, "source": "SYNTHETIC"}
+{"id": "3928238f-cc82-552a-9982-483c8c71b8f8", "category": "ADMIN", "description": "प्रमाणपत्र लंबित · Market", "outcome": "Issued copy", "hours": 15, "source": "SYNTHETIC"}
+{"id": "3e12e9c6-8061-5149-8b97-8d35f0a751eb", "category": "ADMIN", "description": "प्रमाणपत्र प्रलंबित · Market", "outcome": "Issued copy", "hours": 22, "source": "SYNTHETIC"}
+{"id": "3622e7cc-b5e3-58bf-850c-e9893a4c28ce", "category": "ADMIN", "description": "Certificate delayed · Station", "outcome": "Issued copy", "hours": 29, "source": "SYNTHETIC"}
+{"id": "8333ed9e-92e0-5df7-b988-593469558eb3", "category": "ADMIN", "description": "प्रमाणपत्र लंबित · Station", "outcome": "Issued copy", "hours": 36, "source": "SYNTHETIC"}
+{"id": "36e1481e-4b86-5eaa-94bf-2de54108be54", "category": "ADMIN", "description": "प्रमाणपत्र प्रलंबित · Station", "outcome": "Issued copy", "hours": 43, "source": "SYNTHETIC"}
+{"id": "04bff25e-ad85-54f2-9c73-5d7c483ac11e", "category": "ADMIN", "description": "Certificate delayed · School", "outcome": "Issued copy", "hours": 50, "source": "SYNTHETIC"}
+{"id": "33913a11-dca0-5962-a60c-b9f3c70a3a02", "category": "ADMIN", "description": "प्रमाणपत्र लंबित · School", "outcome": "Issued copy", "hours": 57, "source": "SYNTHETIC"}
+{"id": "0765a80d-4645-5ed4-addc-9a7c783743f5", "category": "ADMIN", "description": "प्रमाणपत्र प्रलंबित · School", "outcome": "Issued copy", "hours": 64, "source": "SYNTHETIC"}
+{"id": "44f4e0e1-66ae-587f-98cd-e14eca0d1e0e", "category": "ADMIN", "description": "Certificate delayed · Park", "outcome": "Issued copy", "hours": 71, "source": "SYNTHETIC"}
+{"id": "75295b1b-dbb5-5c01-8bf7-1921249d3914", "category": "ADMIN", "description": "प्रमाणपत्र लंबित · Park", "outcome": "Issued copy", "hours": 13, "source": "SYNTHETIC"}
+{"id": "3d9af47f-0380-5bda-8401-5927a6a0d25d", "category": "ADMIN", "description": "प्रमाणपत्र प्रलंबित · Park", "outcome": "Issued copy", "hours": 20, "source": "SYNTHETIC"}

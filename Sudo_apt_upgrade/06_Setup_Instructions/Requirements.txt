@@ -1,0 +1,37 @@
+CivicAI | HackFusion 4.0 | Requirements and lockfiles
+
+This is a system requirements checklist. Use uv and npm with the supplied
+lockfiles. Running pip install -r Requirements.txt is not a setup step.
+
+Local development and tests
+  Linux or a compatible Bash environment, Git, curl, Docker Engine with
+  the Compose v2 plugin, uv, Python 3.13 or 3.14, Node.js 22.12+ and npm.
+  Python package range is >=3.12,<3.15. Browser tests launch Google Chrome
+  stable via Playwright's chrome channel. First install needs access to
+  the Python and npm registries, Docker images and Debian repositories.
+  Use a clean shell with no production environment variables.
+  Local test ports 55439 (PostgreSQL), 6379 (Redis), 15173 and 18111.
+  Development ports 5173 (Vite), 8000 (API), 6379 (Redis).
+  Optional demo gateway 8011 and local Ollama 11434.
+
+Dependency sources in 01_Source_Code
+  Backend/pyproject.toml and Backend/uv.lock       uv sync --frozen
+  Frontend/package.json and Frontend/package-lock.json     npm ci
+  Other_Files/docker-compose.dev.yml              Redis 7.4, test services
+  Other_Files/infrastructure/Dockerfile.test-db  PostgreSQL 17 + pgvector + PostGIS
+  Database/migrations/                           Alembic head 014
+  Backend/Dockerfile, Frontend/Dockerfile and Other_Files/docker-compose.prod.yml
+  provide deployment definitions. Hosting requires separate configuration.
+
+Interactive portal
+  PostgreSQL 15+ with PostGIS and vector, a compatible session connection,
+  Supabase Auth with asymmetric signing keys, and a private storage bucket
+  for media. Use a dedicated synthetic organization. The automated tests
+  supply a local database and identities, so no hosted account is required.
+
+Optional integrations
+  Gemini generation and compatible 768-dimensional embeddings, a separate
+  Ollama index, Whisper-compatible transcription, Twilio WhatsApp, SMTP,
+  Langfuse and an approved public trace. See Environment_Configuration.md.
+  Credentials, installed dependencies, production records, database dumps
+  and teammate-local vector indexes are excluded.
