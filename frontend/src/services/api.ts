@@ -43,6 +43,13 @@ export type Detail = Case & {
     created: string;
     intervention: boolean;
   }[];
+  silence?: {
+    kind: string;
+    since: string;
+    reminders: number;
+    limit: number;
+    flagged: boolean;
+  } | null;
   policy?: Policy;
   service_correction?: { code: string; title: string };
   work?: { rationale?: string; refs?: string[]; delivery?: string };
@@ -255,3 +262,51 @@ export async function upload(file: Blob, consent = false) {
   await api("uploads/" + id, file);
   return id;
 }
+
+// Extension 03. One linked task of a report, as the task endpoints return it.
+export type TaskPerson = {
+  level: string;
+  you: boolean;
+  email?: string;
+  department?: string;
+} | null;
+export type Task = {
+  id: string;
+  gid: string;
+  title: string;
+  note: string;
+  department: string;
+  status: string;
+  required: boolean;
+  deadline: string;
+  overdue: boolean;
+  completed: string | null;
+  owner: TaskPerson;
+  can_start: boolean;
+  waiting_on: { id: string; title: string }[];
+  needs: { id: string; title: string }[];
+  transfer_count: number;
+  loop_stopped: boolean;
+  responsible: TaskPerson;
+  transfers: {
+    from_department: string;
+    to_department: string;
+    loop_stopped: boolean;
+    created: string;
+    reason?: string;
+    by?: TaskPerson;
+  }[];
+  actions: string[];
+  case?: {
+    tracking_id: string;
+    category: string;
+    status: string;
+    open: boolean;
+  };
+};
+export type TaskBoard = {
+  tasks: Task[];
+  departments: string[];
+  open_required?: number;
+  can_add?: boolean;
+};

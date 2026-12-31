@@ -1,4 +1,6 @@
 import { DeadlineHistory } from "../components/DeadlineHistory";
+import { Silence } from "../components/Silence";
+import { Tasks } from "../components/Tasks";
 import { PolicyDetails } from "../components/PolicyDetails";
 import { Timeline, Technical, ReportBody } from "../components/CaseParts";
 import {
@@ -573,7 +575,11 @@ export function InboxPage() {
                 try {
                   await api("notifications/" + n.event + "/read", {});
                   cache.invalidateQueries();
-                  if (!n.gid) return;
+                  if (!n.gid) {
+                    // A task notice for someone who cannot open the report itself.
+                    if (n.message.startsWith("TASK_")) navigate("/tasks");
+                    return;
+                  }
                   navigate("/case/" + n.gid, {
                     state: { fromPortal: true, inbox: true },
                   });
@@ -793,21 +799,26 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
         ]
       : staff && g.incident && ["ASSIGNED", "IN_PROGRESS"].includes(st)
         ? ["unlink"]
-        : me.role === "officer"
-          ? st === "ASSIGNED"
-            ? ["start"]
-            : st === "IN_PROGRESS"
-              ? ["resolve"]
-              : []
-          : me.role === "citizen"
-            ? st === "AWAITING_CLARIFICATION"
-              ? ["reply"]
-              : st === "RESOLVED"
-                ? ["close", "feedback", "reopen"]
-                : st === "CLOSED"
-                  ? ["feedback", "reopen"]
-                  : []
-            : [];
+        : staff &&
+            st === "AWAITING_CLARIFICATION" &&
+            !g.officer &&
+            (!g.restricted || me.role === "reviewer")
+          ? ["proceed"]
+          : me.role === "officer"
+            ? st === "ASSIGNED"
+              ? ["start"]
+              : st === "IN_PROGRESS"
+                ? ["resolve"]
+                : []
+            : me.role === "citizen"
+              ? st === "AWAITING_CLARIFICATION"
+                ? ["reply"]
+                : st === "RESOLVED"
+                  ? ["close", "feedback", "reopen"]
+                  : st === "CLOSED"
+                    ? ["feedback", "reopen"]
+                    : []
+              : [];
   if (!actions.length) return null;
   return (
     <section className="panel stack">
@@ -1005,7 +1016,7 @@ function Actions({ g, me, review }: { g: Detail; me: Actor; review?: Review }) {
             variant={i ? "outline" : "default"}
             onClick={() => act(a)}
           >
-            {t(a)}
+            {t(a === "proceed" ? "Proceed without reply" : a)}
           </Button>
         ))}
       </div>
@@ -1082,6 +1093,8 @@ export function CaseView({ me }: { me: Actor }) {
           <ReportBody g={g} />
           <PolicyDetails key={g.version} g={g} citizen={citizen} />
           <DeadlineHistory g={g} />
+          <Silence g={g} />
+          <Tasks g={g} />
           <Timeline history={g.history} />
           {!citizen && <Technical g={g} review={review} />}
         </div>

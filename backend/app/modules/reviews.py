@@ -104,7 +104,7 @@ def decision(s: DB, user: User, rid: UUID, body: Decision):
 
 
 @router.get("/reviews")
-def reviews(s: DB, user: User, gid: UUID | None = None, offset: int = Query(0, ge=0)):
+def reviews(s: DB, user: User, gid: UUID | None = None, offset: int = Query(0, ge=0, le=100000)):
     user.require("reviewer")
     return s.rows(
         """select r.*,g.tracking_id from human_reviews r join grievances g on r.org=g.org and r.gid=g.id
