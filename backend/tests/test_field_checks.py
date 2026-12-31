@@ -92,6 +92,13 @@ def test_photo_review_flow(portal, monkeypatch):
     with db() as s:
         assert s.one("select count(*) n from evidence_checks")["n"] == 2
         assert s.one("select count(*) n from audit_logs where event='evidence.approved'")["n"] == 1
+    # A repair photo from before photo checks has no check row. The citizen keeps seeing it.
+    assert portal().get(UPLOAD + bad).status_code == 404
+    with db.begin() as s:
+        s.run("delete from evidence_checks where attachment=:a", a=good)
+    seen = portal().get(path).json()
+    assert good in str(seen) and bad not in str(seen)
+    assert portal().get(UPLOAD + good).is_success
 
 
 def seed_hotspot_examples():

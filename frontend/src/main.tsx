@@ -44,6 +44,7 @@ import { Queue, CaseView, InboxPage, Reviews } from "./pages/Cases";
 import { MyTasks } from "./components/Tasks";
 const Admin = lazy(() => import("./pages/Admin"));
 const Policies = lazy(() => import("./pages/Policies"));
+const Privacy = lazy(() => import("./pages/Privacy"));
 import "./i18n";
 import "@fontsource-variable/manrope";
 import "leaflet/dist/leaflet.css";
@@ -281,6 +282,10 @@ function Portal({ uid, email }: { uid: string; email?: string }) {
               </NavLink>
             </>
           )}
+          <NavLink to="/privacy">
+            <ShieldCheck />
+            {t("My data & privacy")}
+          </NavLink>
           <NavLink
             to="/notifications"
             state={{ fromPortal: location.pathname !== "/notifications" }}
@@ -310,6 +315,7 @@ function Portal({ uid, email }: { uid: string; email?: string }) {
                   <Route path="/policies" element={<Policies />} />
                 </>
               )}
+              <Route path="/privacy" element={<Privacy me={me} />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
           </Suspense>

@@ -303,3 +303,41 @@ def test_free_text_clarification_releases_follow_up_slot(master):  # noqa: F811
     assert act(portal(), g, "reply", note="At the square").is_success
     assert portal("WATER").get("/api/v1/me").json()["roster"]["workload"] == 0
     assert portal("WATER").get(base + "/" + active["id"]).status_code == 404
+
+
+def test_escalated_case_may_stop_waiting(master):  # noqa: F811
+    portal = master
+    active = confirm(portal(), draft(portal(), "C001", "Potholes / damaged roads")).json()
+    with db.begin() as s:
+        roster(
+            s,
+            settings.org_id,
+            Roster(uid=demo_id("WATER"), department="Public Works Department", capacity=1, tier=1),
+        )
+    act(portal("reviewer"), active, "clarify", note="Where?")
+    with db.begin() as s:
+        s.run("update grievances set due=now()-interval '1 hour'")
+    assert scan() == 1
+    assert portal("WATER").get("/api/v1/me").json()["roster"]["workload"] == 1
+    held = portal("reviewer").get(base + "/" + active["id"]).json()
+    moved = act(portal("reviewer"), held, "proceed", note="No answer")
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["status"] == "TRIAGE"
+    # The senior officer's slot is free again, and the case keeps its level and its clock.
+    assert portal("WATER").get("/api/v1/me").json()["roster"]["workload"] == 0
+    assert portal("WATER").get(base + "/" + active["id"]).status_code == 404
+    with db.begin() as s:
+        row = s.one("select officer, level, due from grievances where id=:i", i=active["id"])
+    assert row["officer"] is None and row["level"] == 1 and row["due"] is not None
+    route = {
+        "category": "C001",
+        "officer": str(demo_id("WATER")),
+        "priority": "HIGH",
+        "policy_version": 1,
+    }
+    again = act(portal("reviewer"), moved.json(), "assign", route=route)
+    assert again.status_code == 200, again.text
+    assert again.json()["status"] == "ASSIGNED"
+    with db.begin() as s:
+        kept = s.one("select level, due from grievances where id=:i", i=active["id"])
+    assert kept["level"] == 1 and kept["due"] == row["due"]

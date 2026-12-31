@@ -1,6 +1,6 @@
 # CivicAI rehearsal on the teammate's machine
 
-Start from the checkout that includes migration `012`. Keep the teammate's embeddings on that machine. Use synthetic reports and a dedicated demo organization. The original V1 data is a reproducible rehearsal set. Judges may submit unseen cases. Preserve support for the later policy versions.
+Start from the checkout that includes migration `014`. Keep the teammate's embeddings on that machine. Use synthetic reports and a dedicated demo organization. The original V1 data is a reproducible rehearsal set. Judges may submit unseen cases. Preserve support for the later policy versions.
 
 ## 1. Identify the database first
 
@@ -14,7 +14,7 @@ alembic heads
 python -m app.preflight --database
 ```
 
-The expected single head is `012`. If the database is already on this migration line, back it up and test the upgrade on a copy. Check for `grievance_tasks` before upgrading an early branch that ran `011` directly after `009`. The expected order is `009 → 010 → 011 → 012`. Run `alembic upgrade head` only on the intended compatible database. For a separate runtime role, reapply `infrastructure/grants.sql` as owner after migrations and checkpoint setup. Run the application with the runtime account.
+The expected single head is `014`. If the database is already on this migration line, back it up and test the upgrade on a copy. The expected order is linked tasks `010`, WhatsApp `011`, privacy and consent `012`, field verification `013` and decision audit `014`. Early copies of the field verification branch used `011` and `012` for its own tables. Alembic stops with a clear message on such a database. Recreate a disposable one, or reconcile a copy before upgrading. Run `alembic upgrade head` only on the intended compatible database. For a separate runtime role, reapply `infrastructure/grants.sql` as owner after migrations and checkpoint setup. Run the application with the runtime account.
 
 **If the database reports `workflows`, do not stamp it or start the dev launcher against it.** That experimental schema has different task and evidence tables. A production conversion of legacy records needs a separate mapping and reviewed migration. Use a separate local rehearsal database as described below. Take the same route for active V2 when rehearsing the official V1 data. Existing V2 data stays available in its own database.
 
@@ -91,7 +91,7 @@ Each channel is a separate outbox event with its own idempotency key. The local 
 python -c 'import sqlite3,pathlib; p=pathlib.Path.home()/".local/state/civicai-demo/deliveries.sqlite3"; print(sqlite3.connect(p.as_uri()+"?mode=ro",uri=True).execute("select channel,count(*) from deliveries group by channel").fetchall())'
 ```
 
-The simulation makes real HTTP requests to a local test service. It sends no messages to real phones or mailboxes. For optional live email, use an authorized TLS SMTP host, port, sender and credentials, plus explicit user opt-in. Use only approved test recipients. There is no live WhatsApp provider in this branch.
+The simulation makes real HTTP requests to a local test service. It sends no messages to real phones or mailboxes. For optional live email, use an authorized TLS SMTP host, port, sender and credentials, plus explicit user opt-in. Use only approved test recipients. The gateway never sends WhatsApp messages. Real ones go through Twilio only when `WHATSAPP_ENABLED=true`, so keep it `false` for a fully offline rehearsal.
 
 For a team-owned external workflow set `SIMULATION_GATEWAY=false`, `DISPATCH_URL` to its HTTPS endpoint, `DISPATCH_ALLOWED_HOSTS` to a JSON array containing its exact hostname and `MOCK_TOKEN` to a shared server secret. Set `DISPATCH_BY_CHANNEL=true` for a route ending in the channel ID. A single n8n webhook can instead use `false` and switch on the JSON channel field. Verify the bearer token and department mapping, persist the idempotency key, then respond with HTTP 200 and `{"id":"<Idempotency-Key header>","accepted":true}`. Replays must return the original receipt. Reject a changed payload for the same key. Never resolve the mock IDs as real contact endpoints.
 

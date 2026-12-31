@@ -124,6 +124,30 @@
         "title": "Answers",
         "type": "object"
       },
+      "Ask": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "erasure",
+              "correction"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "Ask",
+        "type": "object"
+      },
       "BeforePhoto": {
         "additionalProperties": false,
         "properties": {
@@ -1363,6 +1387,16 @@
             "title": "Consent",
             "type": "boolean"
           },
+          "language": {
+            "default": "en",
+            "enum": [
+              "en",
+              "hi",
+              "mr"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
           "mime": {
             "enum": [
               "image/jpeg",
@@ -1427,7 +1461,32 @@
         "title": "ValidationError",
         "type": "object"
       },
-      "Verdict": {
+      "app__modules__privacy__Verdict": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "done",
+              "refused"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reply": {
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reply"
+        ],
+        "title": "Verdict",
+        "type": "object"
+      },
+      "app__modules__proof__Verdict": {
         "additionalProperties": false,
         "properties": {
           "approve": {
@@ -1630,6 +1689,119 @@
           }
         ],
         "summary": "Rejected Versions"
+      }
+    },
+    "/api/v1/admin/privacy/requests": {
+      "get": {
+        "operationId": "queue_api_v1_admin_privacy_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "OPEN",
+              "enum": [
+                "OPEN",
+                "DONE",
+                "REFUSED"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Queue"
+      }
+    },
+    "/api/v1/admin/privacy/requests/{i}": {
+      "post": {
+        "operationId": "decide_api_v1_admin_privacy_requests__i__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "i",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "I",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__modules__privacy__Verdict"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Decide"
       }
     },
     "/api/v1/analytics/hotspots": {
@@ -2440,7 +2612,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Verdict"
+                "$ref": "#/components/schemas/app__modules__proof__Verdict"
               }
             }
           },
@@ -2642,6 +2814,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 100000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -2686,6 +2859,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 100000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -2794,6 +2968,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 100000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
@@ -3026,6 +3201,21 @@
               "title": "Email",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "default": "en",
+              "enum": [
+                "en",
+                "hi",
+                "mr"
+              ],
+              "title": "Language",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3056,6 +3246,90 @@
         "summary": "Update"
       }
     },
+    "/api/v1/privacy": {
+      "get": {
+        "operationId": "overview_api_v1_privacy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Overview"
+      }
+    },
+    "/api/v1/privacy/export": {
+      "get": {
+        "description": "Everything this account gave us, as one document. Never another person's data.",
+        "operationId": "export_api_v1_privacy_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export"
+      }
+    },
+    "/api/v1/privacy/requests": {
+      "post": {
+        "operationId": "ask_api_v1_privacy_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Ask"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask"
+      }
+    },
     "/api/v1/reviews": {
       "get": {
         "operationId": "reviews_api_v1_reviews_get",
@@ -3083,6 +3357,7 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 100000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"

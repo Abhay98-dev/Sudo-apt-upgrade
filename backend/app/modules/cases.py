@@ -269,8 +269,9 @@ def detail(s, user, gid):
     )
     data["attachments"] = s.rows(
         """select a.id,a.mime from attachments a where a.org=:o and a.gid=:g and a.verified
-        and (:staff or a.owner_id=:u or exists(select 1 from evidence_checks e
-          where e.org=a.org and e.gid=a.gid and e.attachment=a.id and e.decision='approved'))
+        and (:staff or a.owner_id=:u or not exists(select 1 from evidence_checks e
+          where e.org=a.org and e.gid=a.gid and e.attachment=a.id
+          and e.decision is distinct from 'approved'))
         order by a.created,a.id""",
         o=user.org,
         g=gid,
@@ -387,8 +388,19 @@ def change(s, user, gid, body):
         elif a == "proceed":
             # Extension 05. A person may stop waiting for a silent citizen and route the
             # case by hand. It needs a written reason and never closes anything.
-            check(st == "AWAITING_CLARIFICATION" and not g["officer"])
+            check(st == "AWAITING_CLARIFICATION")
             check(n, "Enter a reason", 422)
+            if g["officer"]:
+                # An overdue waiting case may have been escalated to an owner, who has
+                # no legal action on it. Release that slot so it can be routed by hand.
+                from app.modules.live_policy import detach
+
+                detach(s, g)
+                s.run(
+                    "update grievances set officer=null,incident=null where org=:o and id=:i",
+                    o=o,
+                    i=gid,
+                )
             transition(s, g, "TRIAGE", manual, u, n)
         else:
             g = triage(s, g, u)

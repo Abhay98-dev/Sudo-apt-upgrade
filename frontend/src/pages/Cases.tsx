@@ -56,6 +56,7 @@ import {
   cache,
   upload,
   useData,
+  tongue,
   type Actor,
   type Case,
   type Detail,
@@ -1259,7 +1260,10 @@ function Preferences() {
         checked={data.email}
         onChange={async () => {
           try {
-            await api("preferences?email=" + !data.email, {});
+            await api(
+              "preferences?email=" + !data.email + "&language=" + tongue(),
+              {},
+            );
             show("");
           } catch (e) {
             show(String(e));

@@ -25,9 +25,11 @@ from app.modules.dispatch import router as dispatch
 from app.modules.live_policy import router as policy
 from app.modules.media import router as media
 from app.modules.operations import router as operations
+from app.modules.privacy import router as privacy
 from app.modules.proof import router as proof
 from app.modules.reviews import router as reviews
 from app.modules.task_api import router as tasks
+from app.modules.whatsapp_twilio import router as whatsapp_twilio
 
 structlog.configure(
     processors=[structlog.processors.TimeStamper(fmt="iso"), structlog.processors.JSONRenderer()]
@@ -205,4 +207,6 @@ app.include_router(reviews)
 app.include_router(proof)
 app.include_router(media)
 app.include_router(operations)
+app.include_router(privacy)
 app.include_router(tasks)
+app.include_router(whatsapp_twilio)

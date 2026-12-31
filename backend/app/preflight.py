@@ -86,7 +86,7 @@ def inspect_database(s):
         )
     if result["current"]:
         missing = s.rows("""select name from unnest(array['grievance_tasks','task_transfers',
-          'task_dependencies','inspection_reviews','evidence_checks','decision_audit']) as t(name)
+          'task_dependencies','whatsapp_sessions','consent_events','inspection_reviews','evidence_checks','decision_audit']) as t(name)
           where to_regclass('civic.'||name) is null""")
         if missing:
             result.update(current=False, missing_tables=[r["name"] for r in missing])

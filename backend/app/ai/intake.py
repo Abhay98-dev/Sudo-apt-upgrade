@@ -9,12 +9,14 @@ from pydantic import Field
 
 from app.ai import guard, providers
 from app.ai.classification import examples_for, rank, suggest
+from app.ai.roman import romanized
 from app.ai.telemetry import span
 from app.catalog import rules
 from app.core.auth import DB, User
 from app.core.config import settings
 from app.modules import cases
 from app.modules.common import check, mask, read_master, sensitive
+from app.modules.privacy import note
 from app.modules.schemas import Input, Submit
 
 router = APIRouter(prefix="/api/v1")
@@ -26,6 +28,84 @@ DUMPED_WASTE = re.compile(
     r"(?P<accumulated>साचला|साचलेला|पडला|पडलेला|जमा झाला))"
     r"(?=$|[\s,।.!?])(?!\s+(?:नाही|नहीं))"
 )
+
+# The same conditions typed in Latin letters, the way most people write Marathi
+# and Hindi on a phone. A leading lookahead asks for the context that keeps a
+# word honest: "gadde" is also a mattress, and a drain pipe is not water supply.
+NO = r"(?:na+hi\w*|nhi)"
+WASTE = r"\b(?:kacha?ra|koo?da|kuda)"
+DRAIN = r"\b(?:gatar\w*|gutter|na+l(?:a|i|e|ya\w*)|drain(?:age)?(?:\s?line)?)"
+ROMAN = [
+    (re.compile(pattern), phrase)
+    for pattern, phrase in [
+        (r"\bkhadd(?:a|e|y[a-z]+)\b", "potholes damaged roads"),
+        (
+            r"^(?=.*\b(?:sadak\w*|roads?|rast\w+|gall?i)\b).*\bgaddh?[ae]\b",
+            "potholes damaged roads",
+        ),
+        (
+            (
+                rf"\bpa+ni\s+(?:(?:yet|yeta|aa?l[aei])\s+{NO}"
+                rf"|{NO}\s+(?:aa?\s*(?:ra?h[aie]|t[ai])|aa?ya)\b)"
+            ),
+            "irregular water supply",
+        ),
+        (r"\bpa+ni\s*pur[av]+tha\s+(?:band|aniyamit)\b", "irregular water supply"),
+        (
+            rf"{WASTE}\s+(?:{NO}\s+uth\w+|uth\w+\s+{NO}|(?:uch\w+|nela)\s+(?:ja+t\s+)?{NO})",
+            "missed waste collection",
+        ),
+        (
+            rf"\b(?:ghanta|kacha?ra)\s?gadi\s+(?:yet|aa?l[ie])\s+{NO}",
+            "missed waste collection",
+        ),
+        (
+            (
+                rf"{WASTE}\s+(?:tak(?:la|lela|tat)|(?:ph|f)ek(?:la|lela|tat)|sach(?:la|lela)"
+                rf"|pad(?:la|lela))\b(?!\s+{NO})"
+            ),
+            "open dumping / litter",
+        ),
+        (
+            (
+                rf"{WASTE}\s+(?:(?:(?:ph|f)e[en]?k\w*|dal\w*)\s+(?:gaya|diya|dete|jata|rahe|hain?)"
+                r"|pada\s+(?:hua|hai))\b"
+            ),
+            "open dumping / litter",
+        ),
+        (
+            (
+                r"\b(?:street\s?lights?|path\s?div[ae])\s+"
+                rf"(?:band|kharab|chalu\s+{NO}|lagat\s+{NO}|{NO}\s+jal\w*)"
+            ),
+            "streetlight not working",
+        ),
+        (
+            (
+                r"^(?=.*\b(?:pa+n[iy]\w*|water)\b)"
+                r"(?!.*(?:drain|gatar|gutter|sewer|sewage|\bgas\b|\bna+l(?:a|i|e|ya\w*)\b))"
+                r".*\bpipe(?:\s?line)?(?:\s+[a-z]+){0,2}?\s+"
+                r"(?:fut(?:l\w*|[ai]|at|t[ae])|phu+t\w*|phoot\w*|tu+t\w*|toot\w*"
+                r"|leak\w*|phat\w*|burst\w*)\b"
+            ),
+            "pipeline leakage",
+        ),
+        (rf"{DRAIN}\s+(?:tumb\w+|jam|chok\w*|block\w*|band)\b", "blocked drainage"),
+    ]
+]
+
+
+def typed(text):
+    """Catalog phrases for the conditions a Latin-letter report describes."""
+    text = " ".join(text.lower().split())
+    return list(dict.fromkeys(phrase for pattern, phrase in ROMAN if pattern.search(text)))
+
+
+def named(text, label):
+    """True when a Latin-letter report describes this one service without naming it."""
+    wanted = set(re.findall(r"[a-z0-9]+", label.lower()))
+    found = [set(re.findall(r"[a-z0-9]+", phrase)) for phrase in typed(text)]
+    return found == [wanted] and not wanted <= set(re.findall(r"[a-z0-9]+", text.lower()))
 
 
 class Turn(Input):
@@ -86,6 +166,9 @@ def detector():
 def language(text):
     if re.search("[ऀ-ॿ]", text) and re.search("[a-zA-Z]", text):
         return "mixed"
+    # The detector reads Marathi and Hindi typed in Latin letters as English.
+    if found := romanized(text):
+        return found
     lang = detector().detect_language_of(text)
     return lang.iso_code_639_1.name.lower() if lang else "unknown"
 
@@ -123,6 +206,8 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
         (r"स्ट्रीट लाइट बंद|पथदिवा बंद", "streetlight not working"),
     ]:
         lookup = re.sub(pattern, f" {phrase} ", lookup)
+    # Adding the phrase scores the same as replacing the words with it.
+    lookup += "".join(f" {phrase}" for phrase in typed(lookup))
     check(not turn.category or turn.category in master, "Unknown category", 422)
     areas = {a for m in master.values() for a in m["talukas"]}
     check(not turn.taluka or turn.taluka in areas, "Unknown taluka", 422)
@@ -236,7 +321,7 @@ def intake(turn: Turn, master: dict, correlation=None, org=None, cache=None) -> 
             )
         urgent = bool(
             re.search(
-                r"urgent|danger|immediate|fire\b|injur|electrocution|fatal|legal|disciplinary|court order|तातडी|तुरंत|खतरा|धोका|जखमी|आग लगी",
+                r"urgent|danger|immediate|fire\b|injur|electrocution|fatal|\blegal|disciplinary|court order|तातडी|तुरंत|खतरा|धोका|जखमी|आग लगी",
                 text,
             )
         )
@@ -297,6 +382,7 @@ def catalog(s: DB, user: User):
 def draft(s: DB, user: User, turn: Turn):
     user.require("citizen")
     i = turn.draft_id or uuid4()
+    asked = turn.allow_ai
     if turn.draft_id:
         previous = s.one(
             "select analysis from drafts where org=:o and owner_id=:u and id=:i and version=:v and gid is null",
@@ -340,6 +426,8 @@ def draft(s: DB, user: User, turn: Turn):
             **args,
         )
     check(row, "Stale draft")
+    # The ledger keeps what the citizen agreed to, even when a private report kept AI off.
+    note(s, user.org, user.uid, "ai_processing", asked, turn.report.language_hint, reference=i)
     s.commit()
     return {"id": i, "version": row["version"], "analysis": result}
 

@@ -8,6 +8,7 @@ from pydantic import Field
 
 from app.core.auth import DB, User
 from app.modules.common import check, check_member
+from app.modules.privacy import record
 from app.modules.registry import officers
 from app.modules.schemas import Input
 
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/api/v1")
 
 
 @router.get("/notifications")
-def inbox(s: DB, user: User, offset: int = Query(0, ge=0)):
+def inbox(s: DB, user: User, offset: int = Query(0, ge=0, le=100000)):
     return s.rows(
         """select event,case when message='FORMER_REOPENED' or (:officer and g.officer is distinct from :u) then null else gid end gid,message,case when not g.restricted then simulated end simulated,seen,n.created,count(*) filter(where not seen) over() unread
      from notifications n join grievances g on n.org=g.org and n.gid=g.id
@@ -236,7 +237,15 @@ def preferences(s: DB, user: User):
 
 
 @router.post("/preferences")
-def update(s: DB, user: User, email: bool):
-    s.run("update users set email_opt_in=:e where id=:u", u=user.uid, e=email)
+def update(s: DB, user: User, email: bool, language: Literal["en", "hi", "mr"] = "en"):
+    changed = s.one(
+        """update users set email_opt_in=cast(:e as boolean)
+        where id=:u and email_opt_in is distinct from cast(:e as boolean) returning id""",
+        u=user.uid,
+        e=email,
+    )
+    if changed:
+        # The switch and its ledger row commit together: no consent change without a record.
+        record(s, user.org, user.uid, "email_updates", email, language, was=not email)
     s.commit()
     return {"saved": True}

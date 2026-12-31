@@ -32,6 +32,8 @@ class State(TypedDict, total=False):
     category: str
     priority: str
     restricted: bool
+    # Stop for a person without marking the case private.
+    hold: bool
     reason: str
     vector: list[float]
     model: str
@@ -81,7 +83,8 @@ def observation(name, state, result, final):
     if name == "gate":
         fields["handoff"] = "human" if fields["review"] else None
     else:
-        fields["handoff"] = "gate" if restricted else STEPS[STEPS.index(name) + 1]
+        stopped = restricted or state.get("hold") or result.get("hold")
+        fields["handoff"] = "gate" if stopped else STEPS[STEPS.index(name) + 1]
     # A protected case never names its service in a trace.
     if not restricted and name != "understand":
         fields["policy_rule"] = state.get("category")
@@ -170,20 +173,20 @@ def workflow(event, usage):
                 }
             return {"restricted": True, "reason": "Restricted intake", "evidence": evidence}
         if master:
-            if (
-                not d
-                or d["category"] not in master
-                or d["revision"] != master[d["category"]]["revision"]
-            ):
+            known = master.get(d["category"]) if d else None
+            if not known or d["revision"] != known["revision"]:
+                # An unknown service may be a protected one, so it stays private. A
+                # known, unprotected service with a stale revision only needs a person.
+                private = not known or known["identity_hiding"] or known["sensitive"]
                 return {
-                    "restricted": True,
+                    "restricted" if private else "hold": True,
                     "reason": "Unconfirmed or outdated master",
                     "evidence": evidence,
                 }
             m = master[d["category"]]
             if m["identity_hiding"] or m["sensitive"]:
                 return {"restricted": True, "reason": "Protected policy", "evidence": evidence}
-            from app.ai.intake import DUMPED_WASTE, clean
+            from app.ai.intake import DUMPED_WASTE, clean, named
 
             summary = clean(text)[:600] or "Unknown"
             # The curated descriptions are English. Keep the original Marathi
@@ -200,6 +203,9 @@ def workflow(event, usage):
                     else "Garbage has been dumped."
                 )
                 summary_for_search = f"{translation} {summary}"
+            elif d["method"] == "local" and named(summary, m["subcategory"]):
+                # Marathi or Hindi in Latin letters: lead the query with the service it means.
+                summary_for_search = f"{m['subcategory']}. {summary}"
             result = providers.Analysis(
                 language=d["language"],
                 summary=summary,
@@ -300,7 +306,13 @@ def workflow(event, usage):
             )
             master = rules(s, org)
             if not p or not p["active"] or p["restricted"] or (master and c.category not in master):
-                return {"restricted": True, "reason": "Unknown or restricted policy"}
+                # A known, unrestricted policy that was only retired needs a person,
+                # not a private case. Anything unknown stays private.
+                private = not p or p["restricted"] or (master and c.category not in master)
+                return {
+                    "restricted" if private else "hold": True,
+                    "reason": "Unknown or restricted policy",
+                }
             observed = CaseMemory().run(s, c, bool(master))
             if master:
                 near = neighbours(
@@ -408,10 +420,10 @@ def workflow(event, usage):
         graph.add_node(name, observed(name, node) if name != "human" else node)
     graph.add_edge(START, "understand")
     graph.add_conditional_edges(
-        "understand", lambda st: "gate" if st.get("restricted") else "memory"
+        "understand", lambda st: "gate" if st.get("restricted") or st.get("hold") else "memory"
     )
     graph.add_conditional_edges(
-        "memory", lambda st: "gate" if st.get("restricted") else "duplicates"
+        "memory", lambda st: "gate" if st.get("restricted") or st.get("hold") else "duplicates"
     )
     graph.add_edge("duplicates", "policy")
     graph.add_edge("policy", "predict")

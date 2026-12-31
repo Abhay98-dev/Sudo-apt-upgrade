@@ -2,7 +2,7 @@
 
 ## Integration
 
-Migration `011` follows the linked department tasks migration `010` from PR #13. The chain now includes the decision audit migration, `009 → 010 → 011 → 012`. Verify a single head with `cd backend && uv run alembic heads`. If a test database ran the earlier version of `011` directly after `009`, check for missing task tables before deployment. Recreate a disposable fixture or reconcile the schema on a copy before upgrading a persistent database.
+Field verification is migration `013` and the decision audit is `014`. They follow linked tasks `010`, WhatsApp `011` and privacy `012`, so the chain is `009 → 010 → 011 → 012 → 013 → 014`. Verify a single head with `cd backend && uv run alembic heads`. A test database that ran this branch while it still used `011` and `012` is refused by Alembic. Recreate a disposable fixture or reconcile the schema on a copy before upgrading a persistent database.
 
 Before deployment check `uv run alembic current` using the intended database. For a database at the expected parent, take a restorable backup, run `uv run alembic upgrade head`, reapply the runtime grants in `infrastructure/grants.sql` as the schema owner if using separate roles, and deploy the matching API and UI together. A database reporting the older experimental revision `workflows` is outside this branch's history. Compare the schemas and plan a separate reconciliation before upgrading it. Do not stamp a revision to bypass that mismatch. Downgrading removes descriptors, decisions and inspection history. Use a restored snapshot for a rollback that needs those records.
 

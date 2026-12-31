@@ -59,7 +59,7 @@ def detail(s: DB, user: User, gid: UUID):
 
 
 @router.get("/grievances/{gid}/timeline")
-def timeline(s: DB, user: User, gid: UUID, offset: int = Query(0, ge=0)):
+def timeline(s: DB, user: User, gid: UUID, offset: int = Query(0, ge=0, le=100000)):
     return cases.timeline(s, user, gid, offset)
 
 
@@ -85,7 +85,7 @@ def matches(s: DB, user: User, gid: UUID, category: str):
 
 
 @router.get("/incidents")
-def incidents(s: DB, user: User, offset: int = Query(0, ge=0)):
+def incidents(s: DB, user: User, offset: int = Query(0, ge=0, le=100000)):
     user.require("admin", "reviewer", "officer")
     return s.rows(
         "select distinct i.id,i.category,i.status,i.created from incidents i"

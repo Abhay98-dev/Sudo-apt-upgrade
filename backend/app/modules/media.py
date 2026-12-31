@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.metrics import spent
 from app.modules.cases import get
 from app.modules.common import check, emit, lock
+from app.modules.privacy import note
 from app.modules.schemas import Input
 
 router = APIRouter(prefix="/api/v1/uploads")
@@ -23,6 +24,8 @@ class Upload(Input):
     mime: Literal["image/jpeg", "image/png", "audio/webm", "audio/ogg"]
     size: int = Field(gt=0, le=8_000_000)
     consent: bool = False
+    # The language the consent was given in, kept with the consent ledger row.
+    language: Literal["en", "hi", "mr"] = "en"
 
 
 def storage(method, path, **kwargs):
@@ -78,6 +81,27 @@ def sanitize(content, mime):
     return content
 
 
+def describe(content, mime, aid=None):
+    """Capture time, GPS, hashes and sharpness for photo checks. Run it before sanitize()."""
+    import structlog
+
+    from app.modules.evidence_verify import extract_image_evidence
+
+    try:
+        evidence = extract_image_evidence(content, expected_mime=mime)
+        structlog.get_logger().info(
+            "image_evidence_extracted",
+            attachment_id=str(aid) if aid else None,
+            **evidence.to_safe_log_dict(),
+        )
+        return json.dumps(evidence.to_staff_dict())
+    except ValueError:
+        raise HTTPException(422, "Invalid image") from None
+    except Exception as error:  # noqa: BLE001 - damaged photo details must not stop the upload
+        structlog.get_logger().warning("image_evidence_failed", error=type(error).__name__)
+        return None
+
+
 @router.post("/sign")
 def ticket(s: DB, user: User, body: Upload):
     user.require("citizen", "officer")
@@ -94,8 +118,10 @@ def ticket(s: DB, user: User, body: Upload):
         o=user.org,
         u=user.uid,
         i=i,
-        **body.model_dump(),
+        **body.model_dump(exclude={"language"}),
     )
+    if body.consent and body.mime.startswith("audio"):
+        note(s, user.org, user.uid, "voice_transcription", True, body.language, reference=i)
     s.commit()
     return {"id": i, "expires_in": 300}
 
@@ -112,25 +138,7 @@ def upload(
     )
     check(row and row["size"] == len(content), "Upload unavailable", 404)
     s.rollback()
-    photo = None
-    if row["mime"].startswith("image"):
-        import structlog
-
-        from app.modules.evidence_verify import extract_image_evidence
-
-        try:
-            # Ext 04: extract EXIF time/GPS, hashes, and sharpness BEFORE sanitize() strips EXIF.
-            _evidence = extract_image_evidence(content, expected_mime=row["mime"])
-            photo = json.dumps(_evidence.to_staff_dict())
-            structlog.get_logger().info(
-                "image_evidence_extracted",
-                attachment_id=str(aid),
-                **_evidence.to_safe_log_dict(),
-            )
-        except ValueError:
-            raise HTTPException(422, "Invalid image") from None
-        except Exception as error:  # noqa: BLE001 - damaged photo details must not stop the upload
-            structlog.get_logger().warning("image_evidence_failed", error=type(error).__name__)
+    photo = describe(content, row["mime"], aid) if row["mime"].startswith("image") else None
     data = sanitize(content, row["mime"])
     storage(
         "POST", f"evidence/{user.org}/{aid}", headers={"Content-Type": row["mime"]}, content=data
@@ -160,10 +168,11 @@ def download(s: DB, user: User, aid: UUID):
         case = get(s, user, row["gid"])
         check(user.role == "citizen" or not case["identity_hidden"], "Unavailable", 404)
         if user.role == "citizen" and row["owner_id"] != user.uid:
+            # Repair photos from before photo checks have no row here and stay visible.
             check(
-                s.one(
+                not s.one(
                     """select 1 from evidence_checks where org=:o and gid=:g
-                and attachment=:a and decision='approved'""",
+                and attachment=:a and decision is distinct from 'approved'""",
                     o=user.org,
                     g=row["gid"],
                     a=aid,
