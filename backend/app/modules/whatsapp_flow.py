@@ -26,7 +26,7 @@ from app.catalog import rules
 from app.core.auth import Actor
 from app.core.config import settings
 from app.core.database import db
-from app.modules import cases, live_policy, policy, whatsapp_ui
+from app.modules import cases, live_policy, policy, privacy, whatsapp_ui
 from app.modules import whatsapp_twilio as wa
 from app.modules.common import read_master, sensitive
 from app.modules.media import sanitize, storage
@@ -438,10 +438,12 @@ def _command(c: Chat, text: str) -> bool:
         return True
     if key in STOP:
         c.save(opted_out=True, **_blank())
+        _consent(c, "whatsapp_updates", False, was=True)
         c.say("stopped")
         return True
     if key == "start":
         c.save(opted_out=False)
+        _consent(c, "whatsapp_updates", True)
         c.say("started")
         c.say("menu")
         return True
@@ -695,8 +697,20 @@ def _categories(c: Chat) -> None:
     c.add("\n".join(lines))
 
 
+def _consent(c: Chat, purpose: str, granted: bool, was: bool = False) -> None:
+    """Writes the consent ledger. A ledger fault must never stop the chat."""
+    try:
+        with db.begin() as s:
+            privacy.record(s, c.org, c.uid, purpose, granted, c.lang, "whatsapp", was=was)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as error:  # noqa: BLE001
+        log.warning("consent_ledger_failed", purpose=purpose, error=type(error).__name__)
+
+
 def _forget(c: Chat) -> None:
     """Cuts the phone number from the account. Registered cases stay, with no number on them."""
+    voiced = bool(c.ses.get("voice_consent_at"))
     gone = "deleted:" + hashlib.sha256(f"{c.wa_id}:{uuid4()}".encode()).hexdigest()
     with db.begin() as s:
         s.run(
@@ -707,6 +721,10 @@ def _forget(c: Chat) -> None:
             u=c.uid,
         )
         s.run(FORGET_SESSION, n=gone, o=c.org, w=c.wa_id)
+    # Forgetting the number also ends every consent that was given through it.
+    _consent(c, "whatsapp_updates", False, was=True)
+    if voiced:
+        _consent(c, "voice_transcription", False, was=True)
     c.say("deleted")
 
 
@@ -719,6 +737,7 @@ def _text(c: Chat, text: str) -> None:
         c.save(pending_action=None)
         if key in YES:
             c.save(voice_consent_at=datetime.now(UTC))
+            _consent(c, "voice_transcription", True)
             if heard := _transcribe(c, pending):
                 _auto_language(c, heard)
                 _text(c, heard)

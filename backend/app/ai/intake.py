@@ -16,6 +16,7 @@ from app.core.auth import DB, User
 from app.core.config import settings
 from app.modules import cases
 from app.modules.common import check, mask, read_master, sensitive
+from app.modules.privacy import note
 from app.modules.schemas import Input, Submit
 
 router = APIRouter(prefix="/api/v1")
@@ -376,6 +377,7 @@ def catalog(s: DB, user: User):
 def draft(s: DB, user: User, turn: Turn):
     user.require("citizen")
     i = turn.draft_id or uuid4()
+    asked = turn.allow_ai
     if turn.draft_id:
         previous = s.one(
             "select analysis from drafts where org=:o and owner_id=:u and id=:i and version=:v and gid is null",
@@ -419,6 +421,8 @@ def draft(s: DB, user: User, turn: Turn):
             **args,
         )
     check(row, "Stale draft")
+    # The ledger keeps what the citizen agreed to, even when a private report kept AI off.
+    note(s, user.org, user.uid, "ai_processing", asked, turn.report.language_hint, reference=i)
     s.commit()
     return {"id": i, "version": row["version"], "analysis": result}
 
