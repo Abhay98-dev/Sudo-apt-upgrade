@@ -1,7 +1,7 @@
 import pytest
 
 from app.ai.intake import language, named, typed
-from app.ai.roman import BOTH, EN, HI, MR, romanized
+from app.ai.roman import BOTH, EN, HI, MR, WEAK, romanized
 
 POTHOLE = "potholes damaged roads"
 SUPPLY = "irregular water supply"
@@ -16,6 +16,7 @@ def test_word_lists_do_not_overlap():
     assert not MR & HI
     assert not (MR | HI) & BOTH
     assert not (MR | HI | BOTH) & EN
+    assert WEAK <= MR | HI | BOTH
 
 
 @pytest.mark.parametrize(
@@ -61,6 +62,10 @@ def test_shared_words_decide_nothing(text):
         "There is a pothole on the main road",
         "Garbage has not been collected for a week",
         "There is no pani in our ghar",
+        "Street light not working yet",
+        "Loud hum from street light",
+        "Mere light rain floods main road",
+        "Garbage pick up not up to par, light pole broken",
         "pothole",
         "hello",
         "GRV-2026-0001",

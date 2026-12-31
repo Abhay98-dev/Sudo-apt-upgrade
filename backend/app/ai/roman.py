@@ -89,6 +89,10 @@ EN = vocab(
     """
 )
 
+# Local words that are also spelled like English ones: "not working yet", "a loud hum".
+# They support a reading that another word has started, and never start one themselves.
+WEAK = vocab("yet diva tula hum par pe mere jab dino ho na ne light")
+
 # Marathi joins its case endings to the noun: panyachi, gharasamor, divsapasun.
 ENDINGS = (
     "chya",
@@ -113,11 +117,12 @@ def romanized(text: str) -> str | None:
     whatever language it already had. None means: not sure, ask the detector.
     """
     words = set(re.findall(r"[a-z]+", text.lower()))
-    marathi = len(words & MR) + sum(
-        1 for w in words - MR if len(w) >= 6 and w.endswith(ENDINGS) and w not in HI
-    )
+    joined = sum(1 for w in words - MR if len(w) >= 6 and w.endswith(ENDINGS) and w not in HI)
+    marathi = len(words & MR) + joined
     hindi = len(words & HI)
     local = marathi + hindi + len(words & BOTH)
+    if not joined and not words & (MR | HI | BOTH) - WEAK:
+        return None
     if local < 2 or len(words & EN) >= local:
         return None
     if marathi == hindi:
